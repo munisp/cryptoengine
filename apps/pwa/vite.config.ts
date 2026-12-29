@@ -48,7 +48,13 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
-      "/v1": "http://127.0.0.1:4000",
+      "/v1": { target: "http://127.0.0.1:4000", ws: true },
+      "/health": "http://127.0.0.1:4000"
+    }
+  },
+  preview: {
+    proxy: {
+      "/v1": { target: "http://127.0.0.1:4000", ws: true },
       "/health": "http://127.0.0.1:4000"
     }
   }

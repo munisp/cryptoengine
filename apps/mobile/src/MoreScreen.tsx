@@ -6,12 +6,14 @@ import { ChannelScreen } from "./ChannelScreen";
 import { ConvertScreen } from "./ConvertScreen";
 import { ServicesScreen } from "./ServicesScreen";
 import { WalletsScreen } from "./WalletsScreen";
+import { ExchangeScreen } from "./ExchangeScreen";
 import { Screen } from "./components";
 import { colors, styles } from "./theme";
 
-type Destination = "menu" | "convert" | "activity" | "wallets" | "whatsapp" | "services";
+type Destination = "menu" | "convert" | "activity" | "wallets" | "whatsapp" | "services" | "exchange";
 
 const destinations: Array<{ key: Exclude<Destination, "menu">; title: string; detail: string }> = [
+  { key: "exchange", title: "Exchange", detail: "Spot, advanced orders and institutional sandbox products" },
   { key: "wallets", title: "Wallet vault", detail: "Secure local signing, public addresses and relay history" },
   { key: "convert", title: "Convert", detail: "Exact quotes and sandbox stablecoin conversion" },
   { key: "activity", title: "Activity", detail: "Ledger transaction history and status" },
@@ -26,7 +28,7 @@ export function MoreScreen() {
       <Text style={{ fontSize: 18, fontWeight: "800", color: colors.ink }}>{item.title}</Text><Text style={styles.muted}>{item.detail}</Text>
     </Pressable>)}
   </Screen>;
-  const content = destination === "wallets" ? <WalletsScreen /> : destination === "convert" ? <ConvertScreen /> : destination === "activity" ? <ActivityScreen /> : destination === "whatsapp" ? <ChannelScreen /> : <ServicesScreen />;
+  const content = destination === "wallets" ? <WalletsScreen /> : destination === "exchange" ? <ExchangeScreen /> : destination === "convert" ? <ConvertScreen /> : destination === "activity" ? <ActivityScreen /> : destination === "whatsapp" ? <ChannelScreen /> : <ServicesScreen />;
   return <SafeAreaView style={styles.safe}>
     <View style={{ paddingHorizontal: 20, paddingTop: 8 }}><Pressable accessibilityRole="button" onPress={() => setDestination("menu")} style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}><Text style={{ color: colors.royal, fontWeight: "800" }}>← All services</Text></Pressable></View>
     <View style={{ flex: 1 }}>{content}</View>

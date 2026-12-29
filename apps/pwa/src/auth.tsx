@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { UserManager, WebStorageStateStore, type User as OIDCUser } from "oidc-client-ts";
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import type { User } from "@anytime/contracts";
 import { api } from "./api";
 
@@ -8,6 +9,7 @@ interface AuthValue {
   user: User | null;
   loading: boolean;
   login: () => Promise<void>;
+  passkeyLogin: (email: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -86,6 +88,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(true);
       try {
         const session = await api.demoLogin();
+        localStorage.setItem("anytime_token", session.token);
+        localStorage.setItem("anytime_user", JSON.stringify(session.user));
+        setUser(session.user); setToken(session.token);
+      } finally { setLoading(false); }
+    },
+    passkeyLogin: async (email: string) => {
+      setLoading(true);
+      try {
+        const begin = await api.beginPasskeyLogin(email);
+        const credential = await startAuthentication({ optionsJSON: begin.options as PublicKeyCredentialRequestOptionsJSON });
+        const session = await api.finishPasskeyLogin({ challengeId: begin.challengeId, userId: begin.userId, credential });
         localStorage.setItem("anytime_token", session.token);
         localStorage.setItem("anytime_user", JSON.stringify(session.user));
         setUser(session.user); setToken(session.token);

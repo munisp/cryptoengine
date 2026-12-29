@@ -158,17 +158,18 @@ type ExpenseReport struct {
 }
 
 type MerchantCheckout struct {
-	ID                string `json:"id"`
-	Asset             string `json:"asset"`
-	Network           string `json:"network"`
-	AmountMinor       string `json:"amountMinor"`
-	FeeMinor          string `json:"feeMinor"`
-	NetMinor          string `json:"netMinor"`
-	DepositAddress    string `json:"depositAddress"`
-	Status            string `json:"status"`
-	ProviderReference string `json:"providerReference"`
-	ExpiresAt         string `json:"expiresAt"`
-	CreatedAt         string `json:"createdAt"`
+	ID                  string `json:"id"`
+	Asset               string `json:"asset"`
+	Network             string `json:"network"`
+	AmountMinor         string `json:"amountMinor"`
+	FeeMinor            string `json:"feeMinor"`
+	NetMinor            string `json:"netMinor"`
+	RefundedAmountMinor string `json:"refundedAmountMinor"`
+	DepositAddress      string `json:"depositAddress"`
+	Status              string `json:"status"`
+	ProviderReference   string `json:"providerReference"`
+	ExpiresAt           string `json:"expiresAt"`
+	CreatedAt           string `json:"createdAt"`
 }
 
 type CheckoutRequest struct {
@@ -176,6 +177,56 @@ type CheckoutRequest struct {
 	Network        string `json:"network"`
 	AmountMinor    uint64 `json:"amountMinor,string"`
 	DepositAddress string `json:"depositAddress"`
+}
+
+type MerchantRefund struct {
+	ID                  string `json:"id"`
+	CheckoutID          string `json:"checkoutId"`
+	AmountMinor         string `json:"amountMinor"`
+	FeeRebateMinor      string `json:"feeRebateMinor"`
+	NetMinor            string `json:"netMinor"`
+	Reason              string `json:"reason"`
+	Status              string `json:"status"`
+	Provider            string `json:"provider"`
+	ProviderMode        string `json:"providerMode"`
+	ProviderReference   string `json:"providerReference"`
+	SettlementReference string `json:"settlementReference"`
+	CreatedAt           string `json:"createdAt"`
+}
+
+type RefundRequest struct {
+	CheckoutID     string `json:"checkoutId"`
+	AmountMinor    uint64 `json:"amountMinor,string"`
+	Reason         string `json:"reason"`
+	IdempotencyKey string `json:"idempotencyKey"`
+}
+
+type CardDispute struct {
+	ID                string `json:"id"`
+	AuthorizationID   string `json:"authorizationId"`
+	AmountMinor       string `json:"amountMinor"`
+	Reason            string `json:"reason"`
+	Status            string `json:"status"`
+	ProvisionalCredit bool   `json:"provisionalCredit"`
+	CreatedAt         string `json:"createdAt"`
+	ResolvedAt        string `json:"resolvedAt,omitempty"`
+}
+
+type DisputeRequest struct {
+	AuthorizationID   string `json:"authorizationId"`
+	AmountMinor       uint64 `json:"amountMinor,string"`
+	Reason            string `json:"reason"`
+	ProvisionalCredit bool   `json:"provisionalCredit"`
+	IdempotencyKey    string `json:"idempotencyKey"`
+}
+
+type PayoutRequest struct {
+	BankAccountID          string `json:"bankAccountId"`
+	Rail                   string `json:"rail"`
+	CounterpartyName       string `json:"counterpartyName"`
+	CounterpartyAccountRef string `json:"counterpartyAccountRef"`
+	AmountMinor            uint64 `json:"amountMinor,string"`
+	IdempotencyKey         string `json:"idempotencyKey"`
 }
 
 type Branch struct {
@@ -253,6 +304,7 @@ type WalletBroadcast struct {
 	Status            string `json:"status"`
 	Confirmations     int    `json:"confirmations"`
 	ProviderReference string `json:"providerReference"`
+	FailureReason     string `json:"failureReason,omitempty"`
 	CreatedAt         string `json:"createdAt"`
 }
 

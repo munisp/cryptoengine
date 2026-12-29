@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/munisp/cryptoengine/apps/api/internal/adapters"
 	"github.com/munisp/cryptoengine/apps/api/internal/domain"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledger"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledgercore"
@@ -21,10 +22,16 @@ import (
 type Service struct {
 	pool         *pgxpool.Pool
 	checkoutMode string
+	refunds      adapters.CheckoutRefundPort
 }
 
-func NewService(pool *pgxpool.Pool, checkoutMode string) *Service {
-	return &Service{pool: pool, checkoutMode: checkoutMode}
+func NewService(pool *pgxpool.Pool, checkoutMode string, refundAdapters ...adapters.CheckoutRefundPort) *Service {
+	refundAdapter := adapters.CheckoutRefundPort(adapters.SandboxCheckoutRefund{})
+	if len(refundAdapters) > 0 && refundAdapters[0] != nil {
+		refundAdapter = refundAdapters[0]
+		checkoutMode = refundAdapter.Mode()
+	}
+	return &Service{pool: pool, checkoutMode: checkoutMode, refunds: refundAdapter}
 }
 
 func (s *Service) Invoices(ctx context.Context, userID string) ([]domain.Invoice, error) {
@@ -372,7 +379,7 @@ func (s *Service) CreateCheckout(ctx context.Context, userID string, input domai
 	}
 	item := domain.MerchantCheckout{ID: id, Asset: input.Asset, Network: input.Network,
 		AmountMinor: strconv.FormatUint(input.AmountMinor, 10), FeeMinor: strconv.FormatUint(fee, 10),
-		NetMinor: strconv.FormatUint(input.AmountMinor-fee, 10), DepositAddress: input.DepositAddress,
+		NetMinor: strconv.FormatUint(input.AmountMinor-fee, 10), RefundedAmountMinor: "0", DepositAddress: input.DepositAddress,
 		Status: "open", ProviderReference: providerReference,
 		ExpiresAt: time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339), CreatedAt: ledger.Now()}
 	_, err := s.pool.Exec(ctx, `INSERT INTO merchant_checkouts(id, user_id, asset, network, amount_minor,
@@ -384,7 +391,7 @@ func (s *Service) CreateCheckout(ctx context.Context, userID string, input domai
 
 func (s *Service) Checkouts(ctx context.Context, userID string) ([]domain.MerchantCheckout, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, asset, network, amount_minor::text, fee_minor::text,
-		net_minor::text, deposit_address, status, provider_reference, expires_at, created_at
+		net_minor::text, refunded_amount_minor::text, deposit_address, status, provider_reference, expires_at, created_at
 		FROM merchant_checkouts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`, userID)
 	if err != nil {
 		return nil, err
@@ -395,7 +402,7 @@ func (s *Service) Checkouts(ctx context.Context, userID string) ([]domain.Mercha
 		var item domain.MerchantCheckout
 		var expires, created time.Time
 		if err := rows.Scan(&item.ID, &item.Asset, &item.Network, &item.AmountMinor, &item.FeeMinor,
-			&item.NetMinor, &item.DepositAddress, &item.Status, &item.ProviderReference, &expires, &created); err != nil {
+			&item.NetMinor, &item.RefundedAmountMinor, &item.DepositAddress, &item.Status, &item.ProviderReference, &expires, &created); err != nil {
 			return nil, err
 		}
 		item.ExpiresAt = expires.UTC().Format(time.RFC3339)

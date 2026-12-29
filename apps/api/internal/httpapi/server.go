@@ -19,6 +19,7 @@ import (
 	"github.com/munisp/cryptoengine/apps/api/internal/cards"
 	"github.com/munisp/cryptoengine/apps/api/internal/compliance"
 	"github.com/munisp/cryptoengine/apps/api/internal/domain"
+	"github.com/munisp/cryptoengine/apps/api/internal/exchange"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledger"
 	"github.com/munisp/cryptoengine/apps/api/internal/mojaloop"
 	"github.com/munisp/cryptoengine/apps/api/internal/platform"
@@ -33,6 +34,7 @@ type Server struct {
 	cfg            platform.Config
 	pool           *pgxpool.Pool
 	auth           *platform.AuthService
+	passkeys       *platform.PasskeyService
 	ledger         *ledger.Service
 	whatsapp       *whatsapp.Service
 	banking        *banking.Service
@@ -43,6 +45,7 @@ type Server struct {
 	wallet         *wallet.Service
 	reconciliation *reconciliation.Service
 	mojaloop       *mojaloop.Service
+	exchange       *exchange.Service
 	workflows      *workflows.Client
 }
 
@@ -55,11 +58,25 @@ type PlatformServices struct {
 	Wallet         *wallet.Service
 	Reconciliation *reconciliation.Service
 	Mojaloop       *mojaloop.Service
+	Exchange       *exchange.Service
 	Workflows      *workflows.Client
 }
 
 func NewServer(cfg platform.Config, pool *pgxpool.Pool, auth *platform.AuthService, ledgerService *ledger.Service, whatsAppService *whatsapp.Service) *Server {
-	return &Server{cfg: cfg, pool: pool, auth: auth, ledger: ledgerService, whatsapp: whatsAppService}
+	if cfg.WebAuthnRPID == "" {
+		cfg.WebAuthnRPID = "localhost"
+	}
+	if cfg.WebAuthnRPDisplayName == "" {
+		cfg.WebAuthnRPDisplayName = "Anytime"
+	}
+	if len(cfg.CORSOrigins) == 0 {
+		cfg.CORSOrigins = []string{"http://localhost:3000"}
+	}
+	passkeys, err := platform.NewPasskeyService(pool, auth, cfg.WebAuthnRPID, cfg.WebAuthnRPDisplayName, cfg.CORSOrigins)
+	if err != nil {
+		panic("invalid WebAuthn configuration: " + err.Error())
+	}
+	return &Server{cfg: cfg, pool: pool, auth: auth, passkeys: passkeys, ledger: ledgerService, whatsapp: whatsAppService}
 }
 
 func (s *Server) SetPlatformServices(services PlatformServices) {
@@ -71,6 +88,7 @@ func (s *Server) SetPlatformServices(services PlatformServices) {
 	s.wallet = services.Wallet
 	s.reconciliation = services.Reconciliation
 	s.mojaloop = services.Mojaloop
+	s.exchange = services.Exchange
 	s.workflows = services.Workflows
 }
 
@@ -82,30 +100,60 @@ func (s *Server) Routes() http.Handler {
 	router.Get("/ready", s.ready)
 	router.Method(http.MethodGet, "/metrics", promhttp.Handler())
 	router.Post("/v1/auth/demo", s.demoAuth)
+	router.Post("/v1/auth/passkeys/login/begin", s.beginPasskeyLogin)
+	router.Post("/v1/auth/passkeys/login/finish", s.finishPasskeyLogin)
 	router.Get("/v1/whatsapp/webhook", s.verifyWhatsApp)
 	router.Post("/v1/whatsapp/webhook", s.receiveWhatsApp)
 	router.Post("/v1/providers/bank/webhook", s.bankWebhook)
 	router.Post("/v1/providers/cards/webhook", s.cardWebhook)
 	router.Post("/v1/providers/checkout/webhook", s.checkoutWebhook)
+	router.Post("/v1/providers/ramp/webhook", s.rampWebhook)
 	router.Post("/v1/providers/mojaloop/webhook", s.mojaloopCallback)
 	router.Get("/v1/public/invoices/{token}", s.publicInvoice)
+	router.Get("/v1/exchange/ws", s.exchangeMarketStream)
 	router.Group(func(private chi.Router) {
 		private.Use(s.requireAuth)
 		private.Use(s.auditMutations)
 		private.Get("/v1/me", s.me)
+		private.Get("/v1/auth/passkeys", s.passkeyCredentials)
+		private.Post("/v1/auth/passkeys/register/begin", s.beginPasskeyRegistration)
+		private.Post("/v1/auth/passkeys/register/finish", s.finishPasskeyRegistration)
+		private.With(s.requireStepUp).Delete("/v1/auth/passkeys/{id}", s.revokePasskey)
 		private.Get("/v1/dashboard", s.dashboard)
 		private.Get("/v1/activity", s.activity)
 		private.Post("/v1/quotes", s.createQuote)
 		private.Post("/v1/conversions", s.createConversion)
+		private.Get("/v1/exchange/markets", s.exchangeMarkets)
+		private.Get("/v1/exchange/markets/{market}/book", s.exchangeOrderBook)
+		private.Post("/v1/exchange/stream-tickets", s.issueExchangeStreamTicket)
+		private.Get("/v1/exchange/orders", s.exchangeOrders)
+		private.Post("/v1/exchange/orders", s.placeExchangeOrder)
+		private.Post("/v1/exchange/orders/{id}/cancel", s.cancelExchangeOrder)
+		private.Get("/v1/exchange/trades", s.exchangeTrades)
+		private.Get("/v1/exchange/recurring", s.recurringBuys)
+		private.Post("/v1/exchange/recurring", s.createRecurringBuy)
+		private.Patch("/v1/exchange/recurring/{id}", s.updateRecurringBuy)
+		private.Get("/v1/derivatives/positions", s.derivativePositions)
+		private.With(s.requireStepUp).Post("/v1/derivatives/positions", s.openDerivative)
+		private.With(s.requireStepUp).Post("/v1/derivatives/positions/{id}/close", s.closeDerivative)
+		private.Get("/v1/lending/loans", s.marginLoans)
+		private.With(s.requireStepUp).Post("/v1/lending/loans", s.openLoan)
+		private.With(s.requireStepUp).Post("/v1/lending/loans/{id}/repay", s.repayLoan)
+		private.Get("/v1/yield/positions", s.yieldPositions)
+		private.With(s.requireStepUp).Post("/v1/yield/positions", s.stakeYield)
+		private.With(s.requireStepUp).Post("/v1/yield/positions/{id}/unstake", s.unstakeYield)
 		private.Get("/v1/wallets", s.wallets)
 		private.Post("/v1/wallets", s.createWallet)
 		private.Get("/v1/wallet-broadcasts", s.walletBroadcasts)
 		private.Post("/v1/wallet-broadcasts", s.createWalletBroadcast)
 		private.Post("/v1/wallet-broadcasts/{id}/refresh", s.refreshWalletBroadcast)
+		private.Post("/v1/wallet-broadcasts/{id}/retry", s.retryWalletBroadcast)
 		private.Get("/v1/bank/accounts", s.bankAccounts)
 		private.Post("/v1/bank/accounts", s.openBankAccount)
 		private.Get("/v1/bank/transfers", s.bankTransfers)
 		private.Post("/v1/bank/transfers", s.createBankTransfer)
+		private.Get("/v1/payouts", s.payouts)
+		private.Post("/v1/payouts", s.createPayout)
 		private.Post("/v1/bank/transfers/{id}/sandbox-result", s.sandboxBankResult)
 		private.Get("/v1/mojaloop/transfers", s.mojaloopTransfers)
 		private.Post("/v1/mojaloop/transfers", s.createMojaloopTransfer)
@@ -114,6 +162,8 @@ func (s *Server) Routes() http.Handler {
 		private.Patch("/v1/cards/{id}/controls", s.updateCardControls)
 		private.Get("/v1/card-authorizations", s.cardAuthorizations)
 		private.Post("/v1/cards/{id}/authorizations", s.authorizeCard)
+		private.Get("/v1/card-disputes", s.cardDisputes)
+		private.Post("/v1/card-disputes", s.createCardDispute)
 		private.Get("/v1/invoices", s.invoices)
 		private.Post("/v1/invoices", s.createInvoice)
 		private.Post("/v1/invoices/{id}/sandbox-pay", s.payInvoice)
@@ -122,6 +172,9 @@ func (s *Server) Routes() http.Handler {
 		private.Get("/v1/checkouts", s.checkouts)
 		private.Post("/v1/checkouts", s.createCheckout)
 		private.Post("/v1/checkouts/{id}/sandbox-settle", s.settleCheckout)
+		private.Get("/v1/refunds", s.refunds)
+		private.Post("/v1/refunds", s.createRefund)
+		private.Get("/v1/accounting/export", s.accountingExport)
 		private.Get("/v1/branches", s.branches)
 		private.Get("/v1/notifications", s.notifications)
 		private.Post("/v1/notifications/{id}/read", s.readNotification)
@@ -141,7 +194,9 @@ func (s *Server) Routes() http.Handler {
 		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/reconciliation/runs", s.runReconciliation)
 		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/reconciliation/breaks/{id}/resolve", s.resolveReconciliationBreak)
 		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/cards/authorizations/{id}/finalize", s.finalizeCardAuthorization)
+		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/cards/disputes/{id}/resolve", s.resolveCardDispute)
 		private.With(s.requireRole("sre")).Get("/v1/ops/audit", s.auditRecords)
+		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/exchange/mark-risk", s.runRiskMarking)
 		private.With(s.requireRole("ops_admin")).Get("/v1/ops/feature-flags", s.featureFlags)
 		private.With(s.requireRole("ops_admin"), s.requireStepUp).Patch("/v1/ops/feature-flags/{key}", s.updateFeatureFlag)
 	})

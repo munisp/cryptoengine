@@ -13,6 +13,7 @@ export function BankingScreen() {
   const { token, user } = useAuth();
   const [accounts, setAccounts] = useState<BankAccount[] | null>(null);
   const [transfers, setTransfers] = useState<BankTransfer[]>([]);
+  const [payouts, setPayouts] = useState<BankTransfer[]>([]);
   const [mojaloopTransfers, setMojaloopTransfers] = useState<MojaloopTransfer[]>([]);
   const [payeeFspId, setPayeeFspId] = useState("dfsp-example");
   const [payeePartyId, setPayeePartyId] = useState("+2348012345678");
@@ -31,9 +32,10 @@ export function BankingScreen() {
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [accountResult, transferResult, mojaloopResult] = await Promise.all([api.bankAccounts(token), api.bankTransfers(token), api.mojaloopTransfers(token)]);
+      const [accountResult, transferResult, mojaloopResult, payoutResult] = await Promise.all([api.bankAccounts(token), api.bankTransfers(token), api.mojaloopTransfers(token), api.payouts(token)]);
       setAccounts(accountResult.items);
       setTransfers(transferResult.items);
+      setPayouts(payoutResult.items);
       setMojaloopTransfers(mojaloopResult.items);
       setSelectedAccount((current) => current || accountResult.items[0]?.id || "");
       setError("");
@@ -54,12 +56,15 @@ export function BankingScreen() {
   const submit = () => {
     if (!token || !selectedAccount) { setError("Open and select a sponsor account first"); return; }
     void run(async () => {
-      const transfer = await api.createBankTransfer(token, {
-        bankAccountId: selectedAccount, rail, direction, counterpartyName, counterpartyAccountRef,
-        amountMinor: toMinor(amount), earlyAvailable, idempotencyKey: Crypto.randomUUID(),
-      });
+      const instruction = {
+        bankAccountId: selectedAccount, rail, counterpartyName, counterpartyAccountRef,
+        amountMinor: toMinor(amount), idempotencyKey: Crypto.randomUUID(),
+      };
+      const transfer = direction === "push"
+        ? await api.createPayout(token, instruction)
+        : await api.createBankTransfer(token, { ...instruction, direction, earlyAvailable });
       setCounterpartyName(""); setCounterpartyAccountRef("");
-      return `${transfer.rail.toUpperCase()} ${transfer.direction} recorded as ${transfer.status}. No real funds moved.`;
+      return `${transfer.rail.toUpperCase()} ${transfer.direction} recorded as ${transfer.status}. No real funds moved in sandbox.`;
     });
   };
 
@@ -93,7 +98,7 @@ export function BankingScreen() {
       <Text style={styles.inputLabel}>External account reference</Text><TextInput style={styles.input} value={counterpartyAccountRef} onChangeText={setCounterpartyAccountRef} autoCapitalize="none" placeholder="Sandbox external reference" />
       <Text style={styles.inputLabel}>Amount (USD)</Text><TextInput style={styles.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
       {direction === "pull" && <View style={[styles.row, { marginBottom: 16 }]}><Text style={{ flex: 1, color: colors.ink }}>Make funds available before settlement</Text><Switch value={earlyAvailable} onValueChange={setEarlyAvailable} trackColor={{ true: colors.royal }} /></View>}
-      <Button title={busy ? "Recording…" : "Initiate transfer"} onPress={submit} disabled={busy || !selectedAccount} />
+      <Button title={busy ? "Recording…" : direction === "push" ? "Create payout" : "Initiate transfer"} onPress={submit} disabled={busy || !selectedAccount} />
     </View>
     <View style={styles.panel}>
       <Text style={styles.sectionTitle}>Mojaloop transfer</Text>
@@ -107,6 +112,14 @@ export function BankingScreen() {
       }); }} />
       {mojaloopTransfers.map((item) => <View key={item.id} style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.line }}><Text style={{ fontWeight: "800" }}>{item.payeeFspId} · {item.payeePartyId}</Text><Text style={styles.muted}>{money(item.amountMinor)} · {item.state}{item.failureCode ? ` · ${item.failureCode}` : ""}</Text></View>)}
     </View>
+    <Text style={styles.sectionTitle}>Payout register</Text>
+    {payouts.length === 0 ? <Text style={styles.muted}>No payouts recorded. Push instructions use the same reservation, settlement, return, and idempotency lifecycle as bank transfers.</Text> : payouts.map((payout) => <View key={payout.id} style={styles.panel}>
+      <Text style={{ fontWeight: "800" }}>{payout.counterpartyName}</Text>
+      <Text style={styles.muted}>{payout.rail.toUpperCase()} · {payout.status} · {payout.providerMode}</Text>
+      <Text style={{ fontSize: 20, fontWeight: "800", marginTop: 7 }}>{money(payout.amountMinor)}</Text>
+      <Text style={styles.muted}>Provider reference: {payout.providerReference}</Text>
+      {payout.failureCode && <Text style={styles.muted}>Reason: {payout.failureCode}</Text>}
+    </View>)}
     <Text style={styles.sectionTitle}>Transfer ledger</Text>
     {transfers.length === 0 ? <Text style={styles.muted}>No transfers recorded.</Text> : transfers.map((transfer) => <View key={transfer.id} style={styles.panel}>
       <Text style={{ fontWeight: "800" }}>{transfer.counterpartyName}</Text>

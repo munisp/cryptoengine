@@ -8,5 +8,6 @@ rust-version = "1.85"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+bech32 = "0.11"
 bs58 = { version = "0.5", features = ["check"] }
 sha3 = "0.10"

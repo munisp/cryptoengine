@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/munisp/cryptoengine/apps/api/internal/business"
 	"github.com/munisp/cryptoengine/apps/api/internal/domain"
 )
 
@@ -121,24 +122,51 @@ func (s *Server) checkoutWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Webhook body is too large")
 		return
 	}
-	if !validWebhook(body, r.Header.Get("X-Anytime-Signature-256"), s.cfg.RampWebhookSecret, s.cfg.Environment == "sandbox") {
+	if !validWebhook(body, r.Header.Get("X-Anytime-Signature-256"), s.cfg.CheckoutWebhookSecret, s.cfg.Environment == "sandbox") {
 		writeError(w, http.StatusUnauthorized, "invalid_signature", "Webhook signature is invalid")
 		return
 	}
 	var input struct {
-		EventID    string `json:"eventId"`
-		CheckoutID string `json:"checkoutId"`
+		EventID             string `json:"eventId"`
+		EventType           string `json:"eventType"`
+		CheckoutID          string `json:"checkoutId"`
+		RefundID            string `json:"refundId"`
+		ProviderReference   string `json:"providerReference"`
+		Outcome             string `json:"outcome"`
+		SettlementReference string `json:"settlementReference"`
+		FailureCode         string `json:"failureCode"`
 	}
 	if err := json.Unmarshal(body, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "Invalid checkout webhook")
 		return
 	}
-	item, err := s.business.SettleCheckout(r.Context(), input.CheckoutID, input.EventID)
+	status := ""
+	switch input.EventType {
+	case "", "checkout.settled":
+		item, settleErr := s.business.SettleCheckout(r.Context(), input.CheckoutID, input.EventID)
+		err = settleErr
+		status = item.Status
+	case "checkout.refund", "refund.completed", "refund.failed":
+		if input.EventType == "refund.completed" {
+			input.Outcome = "completed"
+		} else if input.EventType == "refund.failed" {
+			input.Outcome = "failed"
+		}
+		item, refundErr := s.business.ApplyRefundProviderEvent(r.Context(), business.RefundProviderEvent{
+			EventID: input.EventID, RefundID: input.RefundID, ProviderReference: input.ProviderReference,
+			Outcome: input.Outcome, SettlementReference: input.SettlementReference, FailureCode: input.FailureCode,
+		})
+		err = refundErr
+		status = item.Status
+	default:
+		writeError(w, http.StatusBadRequest, "validation", "Unsupported checkout event type")
+		return
+	}
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"received": true, "status": item.Status})
+	writeJSON(w, http.StatusOK, map[string]any{"received": true, "status": status})
 }
 
 func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {

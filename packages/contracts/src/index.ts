@@ -2,8 +2,12 @@ import { z } from "zod";
 
 export const assets = ["USDC", "USDT"] as const;
 export const networks = ["ethereum", "solana", "tron"] as const;
+export const walletAssets = ["BTC", "ETH", "SOL", "LTC", "XRP", "TRX", "USDC", "USDT"] as const;
+export const walletNetworks = ["bitcoin", "ethereum", "solana", "litecoin", "xrp", "tron"] as const;
 export const assetSchema = z.enum(assets);
 export const networkSchema = z.enum(networks);
+export const walletAssetSchema = z.enum(walletAssets);
+export const walletNetworkSchema = z.enum(walletNetworks);
 
 export const quoteInputSchema = z.object({
   asset: assetSchema,
@@ -21,8 +25,8 @@ export type ConversionInput = z.infer<typeof conversionInputSchema>;
 
 export const walletInputSchema = z.object({
   label: z.string().trim().min(2).max(40),
-  asset: assetSchema,
-  network: networkSchema,
+  asset: walletAssetSchema,
+  network: walletNetworkSchema,
   address: z.string().trim().min(8).max(128),
 });
 export type WalletInput = z.infer<typeof walletInputSchema>;
@@ -85,6 +89,9 @@ export interface Quote {
   expiresAt: string;
   provider: string;
   providerMode: string;
+  providerQuoteReference: string;
+  routingStrategy: string;
+  candidateCount: number;
 }
 
 export interface Conversion {
@@ -95,6 +102,8 @@ export interface Conversion {
   providerReference: string;
   settlementReference: string;
   providerMode: string;
+  provider: string;
+  routingStrategy: string;
   createdAt: string;
 }
 
@@ -154,6 +163,16 @@ export const bankTransferInputSchema = z.object({
   }
 });
 export type BankTransferInput = z.infer<typeof bankTransferInputSchema>;
+
+export const payoutInputSchema = z.object({
+  bankAccountId: z.string().uuid(),
+  rail: railSchema,
+  counterpartyName: z.string().trim().min(2).max(100),
+  counterpartyAccountRef: z.string().trim().min(1).max(128),
+  amountMinor: minorUnitSchema,
+  idempotencyKey: idempotencyKeySchema,
+});
+export type PayoutInput = z.infer<typeof payoutInputSchema>;
 
 export interface BankAccount {
   id: string;
@@ -242,6 +261,26 @@ export interface CardAuthorization {
   createdAt: string;
 }
 
+export const disputeInputSchema = z.object({
+  authorizationId: z.string().uuid(),
+  amountMinor: minorUnitSchema.max(5_000_000n),
+  reason: z.string().trim().min(3).max(500),
+  provisionalCredit: z.boolean().default(false),
+  idempotencyKey: idempotencyKeySchema,
+});
+export type DisputeInput = z.infer<typeof disputeInputSchema>;
+
+export interface CardDispute {
+  id: string;
+  authorizationId: string;
+  amountMinor: string;
+  reason: string;
+  status: "open" | "won" | "lost" | "withdrawn";
+  provisionalCredit: boolean;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
 export interface InvoiceItem {
   id?: string;
   description: string;
@@ -327,10 +366,34 @@ export interface MerchantCheckout {
   amountMinor: string;
   feeMinor: string;
   netMinor: string;
+  refundedAmountMinor: string;
   depositAddress: string;
-  status: "open" | "settled" | "expired" | "cancelled";
+  status: "open" | "settled" | "partially_refunded" | "refunded" | "expired" | "cancelled";
   providerReference: string;
   expiresAt: string;
+  createdAt: string;
+}
+
+export const refundInputSchema = z.object({
+  checkoutId: z.string().uuid(),
+  amountMinor: minorUnitSchema.max(100_000_000n),
+  reason: z.string().trim().min(2).max(500),
+  idempotencyKey: idempotencyKeySchema,
+});
+export type RefundInput = z.infer<typeof refundInputSchema>;
+
+export interface MerchantRefund {
+  id: string;
+  checkoutId: string;
+  amountMinor: string;
+  feeRebateMinor: string;
+  netMinor: string;
+  reason: string;
+  status: "pending" | "completed" | "failed";
+  provider: string;
+  providerMode: string;
+  providerReference: string;
+  settlementReference: string;
   createdAt: string;
 }
 
@@ -393,9 +456,10 @@ export interface WalletBroadcast {
   walletId: string;
   payloadHash: string;
   transactionHash?: string;
-  status: "queued" | "broadcast" | "confirmed" | "failed";
+  status: "queued" | "broadcast" | "confirmed" | "failed" | "dropped" | "replaced" | "reorged";
   confirmations: number;
   providerReference: string;
+  failureReason?: string;
   createdAt: string;
 }
 
@@ -490,4 +554,115 @@ export interface MojaloopTransfer {
   failureCode?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+
+export interface Market {
+  id: string;
+  baseAsset: string;
+  quoteAsset: string;
+  priceTicks: string;
+  bestBidTicks: string;
+  bestAskTicks: string;
+  source: string;
+  providerMode: string;
+  sequence: number;
+  observedAt: string;
+}
+
+export interface OrderRequest {
+  market: string;
+  side: "buy" | "sell";
+  orderType: "market" | "limit" | "stop_limit" | "bracket" | "twap";
+  quantityAtomic: string;
+  limitPriceTicks: string;
+  stopPriceTicks: string;
+  takeProfitTicks: string;
+  timeInForce: "GTC" | "IOC" | "FOK" | "GTD";
+  twapSlices: number;
+  twapIntervalSeconds: number;
+  clientOrderId: string;
+}
+
+export interface ExchangeOrder {
+  id: string;
+  market: string;
+  side: "buy" | "sell";
+  orderType: string;
+  status: string;
+  quantityAtomic: string;
+  remainingAtomic: string;
+  limitPriceTicks: string;
+  stopPriceTicks: string;
+  takeProfitTicks: string;
+  timeInForce: string;
+  filledQuoteMinor: string;
+  clientOrderId: string;
+  parentOrderId?: string;
+  nextRunAt?: string;
+  providerMode: string;
+  createdAt: string;
+}
+
+export interface Trade {
+  id: string;
+  market: string;
+  buyOrderId: string;
+  sellOrderId: string;
+  priceTicks: string;
+  quantityAtomic: string;
+  quoteMinor: string;
+  buyerFeeMinor: string;
+  sellerFeeMinor: string;
+  providerMode: string;
+  createdAt: string;
+}
+
+export interface OrderBookLevel { priceTicks: string; quantityAtomic: string; orderCount: number }
+export interface OrderBook { market: string; bids: OrderBookLevel[]; asks: OrderBookLevel[]; sequence: number; observedAt: string }
+export interface MarketStreamSnapshot {
+  type: "snapshot";
+  marketId: string;
+  sequence: number;
+  market: Market;
+  book: OrderBook;
+  trades: Trade[];
+}
+export interface RecurringBuy { id: string; market: string; amountMinor: string; cadence: string; status: string; nextRunAt: string }
+export interface DerivativePosition {
+  id: string;
+  market: string;
+  side: "long" | "short";
+  leverage: number;
+  quantityAtomic: string;
+  entryPriceTicks: string;
+  markPriceTicks: string;
+  marginMinor: string;
+  maintenanceMinor: string;
+  liquidationPriceTicks: string;
+  unrealizedPnlMinor: string;
+  status: string;
+  openedAt: string;
+}
+export interface MarginLoan {
+  id: string;
+  collateralAsset: string;
+  collateralAtomic: string;
+  principalMinor: string;
+  interestMinor: string;
+  annualRateBps: number;
+  currentLtvBps: number;
+  liquidationLtvBps: number;
+  status: string;
+  openedAt: string;
+}
+export interface YieldPosition {
+  id: string;
+  asset: string;
+  protocol: string;
+  amountAtomic: string;
+  rewardAtomic: string;
+  annualRateBps: number;
+  status: string;
+  startedAt: string;
 }

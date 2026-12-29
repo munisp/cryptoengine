@@ -5,11 +5,14 @@ A polyglot, sandbox-first open-finance platform with working customer and operat
 ## Implemented platform
 
 - **Ledger**: integer minor units, exact Rust quote arithmetic, balanced entries, pending/posted/reversed transactions, immutable history, idempotency, reversals, and reconciliation exceptions.
-- **Banking**: sponsor accounts, ACH/wire/RTP reservations, pending availability, early availability, settlement, returns, and compensation.
+- **Stablecoin ramps**: deterministic best-total-fee routing across providers, persisted quote/route evidence, pending cash reservations, signed provider callbacks, exactly-once completion, and append-only hold release on failure. Live responses cannot self-certify settlement.
+- **Banking**: sponsor accounts, ACH/wire/RTP reservations, outgoing payouts, pending availability, early availability for pulls, settlement, returns, and compensation.
 - **Mojaloop**: quote/transfer connector, persisted transfer state machine, signed callbacks, duplicate-event suppression, atomic commit/abort, and PWA/native status tracking.
-- **Cards**: virtual/physical issuing, channel controls, limits, holds, clearing, reversal, expiration, and last-four-only storage.
-- **Business**: exact invoices, recurring generation, public invoice documents, stablecoin checkout, separate principal/fee settlement, expenses, and category reports.
+- **Cards**: virtual/physical issuing, channel controls, limits, holds, clearing, reversal, expiration, full or partial disputes, optional provisional credit, safe won/lost/withdrawn resolution, and last-four-only storage.
+- **Business**: exact invoices, recurring generation, public invoice documents, stablecoin checkout, separate principal/fee settlement, proportional refund fee rebates, live-pending cash reservations, expenses, category reports, and balanced accounting CSV exports.
 - **Operations**: RBAC, OIDC RS256/JWKS rotation, step-up enforcement, compliance queues, filing evidence, branch OTC and CTR creation, reconciliation breaks, audit records, and feature flags.
+- **Exchange**: persistent price-time matching, exact settlement, market/limit/stop-limit/bracket/TWAP orders, first-execution OCO sibling cancellation (including partial fills), shared remainder reservations, recurring buys, concurrent idempotent replay, and launch-controlled derivatives with rounded-up margin, collateralized lending, liquidation, and variable-rate yield. Derivative, loan, and yield idempotency keys reject changed instructions.
+- **Professional connectivity**: short-lived single-use WebSocket tickets, sequence-aware public market snapshots with REST fallback, and optional FIX 4.4 TCP order entry with authenticated Logon, heartbeats, execution reports, cancel/status requests, exact decimal conversion, and idempotent replay. Production FIX listeners require TLS.
 - **Self-custody**: BIP-39 vaults, EVM/Solana/TRON derivation and local signing, public watch-only addresses, and signed-payload-only relay. PWA secrets remain in memory; native secrets use device-authenticated secure storage.
 - **Channels**: WhatsApp linking and sandbox simulation, signed Cloud API webhooks, deterministic risk scoring, geo-velocity/device/KYC/sanctions signals, and batch risk analytics.
 - **Platform**: Kafka/Dapr outbox publication, Temporal workflows, optional TigerBeetle projection, Prometheus metrics, OpenAPI 3.1, and versioned protobuf events.
@@ -52,6 +55,14 @@ npm run dev
 
 Without `DATABASE_URL`, the API starts a real embedded PostgreSQL 17 database under `DATA_DIR`.
 
+Set `FIX_LISTEN_ADDRESS=127.0.0.1:4400` to enable the sandbox FIX 4.4 listener. Logon uses `Username(553)` as the authenticated user UUID and `Password(554)` as that user's bearer session token; `TargetCompID(56)` is `ANYTIME`. Use TLS between any untrusted networks. Production requires `FIX_TLS_CERT_FILE` and `FIX_TLS_KEY_FILE`, and plain-text FIX must never be exposed publicly.
+
+The default ramp router selects the lowest total fee across two explicitly simulated providers. Configure `RAMP_PROVIDER`, `RAMP_API_URL`, and `RAMP_API_TOKEN` to use the live HTTP adapter contract. Live execution always starts as `pending`; the response cannot mark itself settled or supply trusted settlement evidence. Configure `RAMP_WEBHOOK_SECRET` and verify `X-Anytime-Signature-256` on `POST /v1/providers/ramp/webhook`. A signed completion posts the existing reservation once; a signed failure appends exact offsets and releases the reservation. Production API and Temporal worker startup require the live ramp settings and never fall back to sandbox providers.
+
+Merchant refunds use cumulative proportional arithmetic so sequential partial refunds restore the exact original fee without rounding drift. A live HTTP refund response is always forced to `pending`; only a signed `POST /v1/providers/checkout/webhook` event can complete or fail it. Pending refunds reserve net merchant cash, completion posts the existing entries, and failure appends exact offsets. Production requires `CHECKOUT_PROVIDER`, `CHECKOUT_API_URL`, `CHECKOUT_API_TOKEN`, and `CHECKOUT_WEBHOOK_SECRET`; the HTTP provider receives refund requests at `/v1/checkout/refunds`. The same webhook secret and signature header protect checkout settlement and refund events.
+
+Push payouts reuse the bank-transfer reservation, settlement, return, and idempotency lifecycle and never receive early availability. Card disputes allow one full or partial dispute per cleared authorization; provisional credit is reversed only when sufficient available cash remains. `GET /v1/accounting/export` streams every customer-related ledger transaction with all system-side entries, allowing every exported transaction to be checked for balanced debits and credits.
+
 ## Run the full local topology
 
 ```bash
@@ -68,7 +79,7 @@ make build
 make mobile-export
 ```
 
-The suites cover Rust invariants and address checksums, Python risk analytics, Go/Rust bridge behavior, OIDC key rotation and RBAC, conversion idempotency, ACH availability and compensation, card holds, invoice arithmetic, merchant settlement, OTC/CTR, SAR evidence, wallet relay, reconciliation freezes, and Mojaloop commit/abort/replay behavior.
+The suites cover Rust invariants and address checksums, Python risk analytics, Go/Rust bridge behavior, OIDC key rotation and RBAC, conversion idempotency, ramp arithmetic and routing, pending reservations, signed completion/failure callbacks and replay safety, ACH availability and compensation, card holds, invoice arithmetic, merchant settlement, exact sequential refund rebates, live refund completion/failure, dispute provisional-credit corrections, payout replay, balanced accounting exports, OTC/CTR, SAR evidence, wallet relay, reconciliation freezes, Mojaloop commit/abort/replay behavior, exchange matching and liquidation, partial-fill OCO reservation safety, concurrent order and institutional replay, exact margin and collateral reservations, WebSocket ticket/stream sequencing, and real FIX TCP sessions.
 
 ## WhatsApp Cloud API
 

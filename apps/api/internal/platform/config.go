@@ -16,7 +16,12 @@ type Config struct {
 	OIDCIssuer             string
 	OIDCAudience           string
 	OIDCJWKSURL            string
+	WebAuthnRPID           string
+	WebAuthnRPDisplayName  string
 	CORSOrigins            []string
+	FIXListenAddress       string
+	FIXTLSCertFile         string
+	FIXTLSKeyFile          string
 	RiskServiceURL         string
 	BankProvider           string
 	BankAPIURL             string
@@ -26,7 +31,14 @@ type Config struct {
 	CardAPIURL             string
 	CardAPIToken           string
 	CardWebhookSecret      string
+	RampProvider           string
+	RampAPIURL             string
+	RampAPIToken           string
 	RampWebhookSecret      string
+	CheckoutProvider       string
+	CheckoutAPIURL         string
+	CheckoutAPIToken       string
+	CheckoutWebhookSecret  string
 	ScreeningAPIURL        string
 	ScreeningAPIToken      string
 	ChainRelayURL          string
@@ -69,7 +81,12 @@ func LoadConfig() Config {
 		OIDCIssuer:             os.Getenv("OIDC_ISSUER"),
 		OIDCAudience:           os.Getenv("OIDC_AUDIENCE"),
 		OIDCJWKSURL:            os.Getenv("OIDC_JWKS_URL"),
+		WebAuthnRPID:           getenv("WEBAUTHN_RP_ID", "localhost"),
+		WebAuthnRPDisplayName:  getenv("WEBAUTHN_RP_DISPLAY_NAME", "Anytime"),
 		CORSOrigins:            csvEnv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"),
+		FIXListenAddress:       os.Getenv("FIX_LISTEN_ADDRESS"),
+		FIXTLSCertFile:         os.Getenv("FIX_TLS_CERT_FILE"),
+		FIXTLSKeyFile:          os.Getenv("FIX_TLS_KEY_FILE"),
 		RiskServiceURL:         getenv("RISK_SERVICE_URL", "http://127.0.0.1:4100"),
 		BankProvider:           getenv("BANK_PROVIDER", "sandbox-bank"),
 		BankAPIURL:             os.Getenv("BANK_API_URL"),
@@ -79,7 +96,14 @@ func LoadConfig() Config {
 		CardAPIURL:             os.Getenv("CARD_API_URL"),
 		CardAPIToken:           os.Getenv("CARD_API_TOKEN"),
 		CardWebhookSecret:      os.Getenv("CARD_WEBHOOK_SECRET"),
+		RampProvider:           os.Getenv("RAMP_PROVIDER"),
+		RampAPIURL:             os.Getenv("RAMP_API_URL"),
+		RampAPIToken:           os.Getenv("RAMP_API_TOKEN"),
 		RampWebhookSecret:      os.Getenv("RAMP_WEBHOOK_SECRET"),
+		CheckoutProvider:       os.Getenv("CHECKOUT_PROVIDER"),
+		CheckoutAPIURL:         os.Getenv("CHECKOUT_API_URL"),
+		CheckoutAPIToken:       os.Getenv("CHECKOUT_API_TOKEN"),
+		CheckoutWebhookSecret:  os.Getenv("CHECKOUT_WEBHOOK_SECRET"),
 		ScreeningAPIURL:        os.Getenv("KYC_SCREENING_API_URL"),
 		ScreeningAPIToken:      os.Getenv("KYC_SCREENING_API_TOKEN"),
 		ChainRelayURL:          os.Getenv("CHAIN_RELAY_URL"),

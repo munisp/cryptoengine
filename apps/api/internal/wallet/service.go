@@ -83,7 +83,7 @@ func (s *Service) Refresh(ctx context.Context, userID, broadcastID string) (doma
 		JOIN wallets w ON w.id=b.wallet_id WHERE b.id=$1 AND b.user_id=$2`, broadcastID, userID).Scan(&network, &txHash); err != nil || txHash == "" {
 		return domain.WalletBroadcast{}, domain.NewError("not_found", "Broadcast transaction not found")
 	}
-	confirmations, err := s.chain.Confirmations(ctx, network, txHash)
+	result, err := s.chain.TransactionStatus(ctx, network, txHash)
 	if err != nil {
 		return domain.WalletBroadcast{}, domain.NewError("provider_unavailable", "Blockchain confirmation lookup failed")
 	}
@@ -91,12 +91,49 @@ func (s *Service) Refresh(ctx context.Context, userID, broadcastID string) (doma
 	if threshold == 0 {
 		threshold = 12
 	}
-	status := "broadcast"
-	if confirmations >= threshold {
+	status := result.Status
+	switch status {
+	case "confirmed":
+		if result.Confirmations < threshold {
+			status = "broadcast"
+		}
+	case "broadcast", "failed", "dropped", "replaced", "reorged":
+	default:
+		return domain.WalletBroadcast{}, domain.NewError("provider_unavailable", "Blockchain provider returned an unsupported transaction status")
+	}
+	if status == "broadcast" && result.Confirmations >= threshold {
 		status = "confirmed"
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE wallet_broadcasts SET status=$2, confirmations=$3, updated_at=now() WHERE id=$1`, broadcastID, status, confirmations)
+	if status == "replaced" && result.ReplacementHash != "" {
+		txHash = result.ReplacementHash
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE wallet_broadcasts SET status=$2, confirmations=$3, transaction_hash=$4,
+		failure_reason=NULLIF($5,''), updated_at=now() WHERE id=$1`, broadcastID, status, result.Confirmations, txHash, result.FailureReason)
 	if err != nil {
+		return domain.WalletBroadcast{}, err
+	}
+	return s.byID(ctx, userID, broadcastID)
+}
+
+func (s *Service) Retry(ctx context.Context, userID, broadcastID string) (domain.WalletBroadcast, error) {
+	if s.chain.Mode() == "simulator" && !s.allowSimulator {
+		return domain.WalletBroadcast{}, domain.NewError("provider_unavailable", "A live blockchain relay is required")
+	}
+	var network, payload, status string
+	if err := s.pool.QueryRow(ctx, `SELECT w.network, b.signed_payload, b.status FROM wallet_broadcasts b
+		JOIN wallets w ON w.id=b.wallet_id WHERE b.id=$1 AND b.user_id=$2`, broadcastID, userID).Scan(&network, &payload, &status); err != nil {
+		return domain.WalletBroadcast{}, domain.NewError("not_found", "Broadcast transaction not found")
+	}
+	if status != "failed" && status != "dropped" && status != "reorged" {
+		return domain.WalletBroadcast{}, domain.NewError("invalid_state", "Only failed, dropped, or reorged transactions can be rebroadcast")
+	}
+	result, err := s.chain.Broadcast(ctx, network, payload, broadcastID+":retry:"+uuid.NewString())
+	if err != nil {
+		_, _ = s.pool.Exec(ctx, `UPDATE wallet_broadcasts SET status='failed', failure_reason='provider_unavailable', updated_at=now() WHERE id=$1`, broadcastID)
+		return domain.WalletBroadcast{}, domain.NewError("provider_unavailable", "Blockchain relay rejected or could not reach the signed transaction")
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE wallet_broadcasts SET status='broadcast', transaction_hash=$2,
+		provider_reference=$3, confirmations=0, failure_reason=NULL, updated_at=now() WHERE id=$1`, broadcastID, result.TransactionHash, result.ProviderReference); err != nil {
 		return domain.WalletBroadcast{}, err
 	}
 	return s.byID(ctx, userID, broadcastID)
@@ -104,7 +141,7 @@ func (s *Service) Refresh(ctx context.Context, userID, broadcastID string) (doma
 
 func (s *Service) List(ctx context.Context, userID string) ([]domain.WalletBroadcast, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, wallet_id, payload_hash, COALESCE(transaction_hash,''),
-		status, confirmations, provider_reference, created_at FROM wallet_broadcasts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`, userID)
+		status, confirmations, provider_reference, COALESCE(failure_reason,''), created_at FROM wallet_broadcasts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -122,19 +159,19 @@ func (s *Service) List(ctx context.Context, userID string) ([]domain.WalletBroad
 
 func (s *Service) byHash(ctx context.Context, userID, hash string) (domain.WalletBroadcast, error) {
 	return scanBroadcast(s.pool.QueryRow(ctx, `SELECT id, wallet_id, payload_hash, COALESCE(transaction_hash,''),
-		status, confirmations, provider_reference, created_at FROM wallet_broadcasts WHERE user_id=$1 AND payload_hash=$2`, userID, hash))
+		status, confirmations, provider_reference, COALESCE(failure_reason,''), created_at FROM wallet_broadcasts WHERE user_id=$1 AND payload_hash=$2`, userID, hash))
 }
 
 func (s *Service) byID(ctx context.Context, userID, id string) (domain.WalletBroadcast, error) {
 	return scanBroadcast(s.pool.QueryRow(ctx, `SELECT id, wallet_id, payload_hash, COALESCE(transaction_hash,''),
-		status, confirmations, provider_reference, created_at FROM wallet_broadcasts WHERE user_id=$1 AND id=$2`, userID, id))
+		status, confirmations, provider_reference, COALESCE(failure_reason,''), created_at FROM wallet_broadcasts WHERE user_id=$1 AND id=$2`, userID, id))
 }
 
 func scanBroadcast(row interface{ Scan(...any) error }) (domain.WalletBroadcast, error) {
 	var item domain.WalletBroadcast
 	var created time.Time
 	err := row.Scan(&item.ID, &item.WalletID, &item.PayloadHash, &item.TransactionHash,
-		&item.Status, &item.Confirmations, &item.ProviderReference, &created)
+		&item.Status, &item.Confirmations, &item.ProviderReference, &item.FailureReason, &created)
 	item.CreatedAt = created.UTC().Format(time.RFC3339)
 	return item, err
 }

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +20,8 @@ import (
 	"github.com/munisp/cryptoengine/apps/api/internal/cards"
 	"github.com/munisp/cryptoengine/apps/api/internal/compliance"
 	"github.com/munisp/cryptoengine/apps/api/internal/events"
+	"github.com/munisp/cryptoengine/apps/api/internal/exchange"
+	fix "github.com/munisp/cryptoengine/apps/api/internal/fix"
 	"github.com/munisp/cryptoengine/apps/api/internal/httpapi"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledger"
 	"github.com/munisp/cryptoengine/apps/api/internal/mojaloop"
@@ -55,8 +59,14 @@ func validateProduction(cfg platform.Config) error {
 	if cfg.BankAPIURL == "" || cfg.CardAPIURL == "" || cfg.ScreeningAPIURL == "" || cfg.ChainRelayURL == "" {
 		return errors.New("live bank, card, screening, and blockchain relay adapters must be configured in production")
 	}
-	if cfg.BankWebhookSecret == "" || cfg.CardWebhookSecret == "" || cfg.RampWebhookSecret == "" {
+	if cfg.BankWebhookSecret == "" || cfg.CardWebhookSecret == "" || cfg.RampWebhookSecret == "" || cfg.CheckoutWebhookSecret == "" {
 		return errors.New("provider webhook secrets must be configured in production")
+	}
+	if cfg.RampProvider == "" || cfg.RampAPIURL == "" || cfg.RampAPIToken == "" {
+		return errors.New("RAMP_PROVIDER, RAMP_API_URL, and RAMP_API_TOKEN are required in production")
+	}
+	if cfg.CheckoutProvider == "" || cfg.CheckoutAPIURL == "" || cfg.CheckoutAPIToken == "" {
+		return errors.New("CHECKOUT_PROVIDER, CHECKOUT_API_URL, and CHECKOUT_API_TOKEN are required in production")
 	}
 	if cfg.LedgerBackend == "tigerbeetle" && (cfg.TigerBeetleAddresses == "" || cfg.TigerBeetleClusterID == "") {
 		return errors.New("TIGERBEETLE_ADDRESSES and TIGERBEETLE_CLUSTER_ID are required for the TigerBeetle backend")
@@ -64,11 +74,17 @@ func validateProduction(cfg platform.Config) error {
 	if cfg.MojaloopAPIURL != "" && cfg.MojaloopCallbackSecret == "" {
 		return errors.New("MOJALOOP_CALLBACK_SECRET is required when the Mojaloop connector is enabled")
 	}
+	if cfg.FIXListenAddress != "" && (cfg.FIXTLSCertFile == "" || cfg.FIXTLSKeyFile == "") {
+		return errors.New("FIX_TLS_CERT_FILE and FIX_TLS_KEY_FILE are required for a production FIX listener")
+	}
 	return nil
 }
 
 func run() error {
 	cfg := platform.LoadConfig()
+	if (cfg.FIXTLSCertFile == "") != (cfg.FIXTLSKeyFile == "") {
+		return errors.New("FIX_TLS_CERT_FILE and FIX_TLS_KEY_FILE must be configured together")
+	}
 	if cfg.Environment == "production" && cfg.JWTSecret == "local-sandbox-only-change-me" && cfg.OIDCJWKSURL == "" {
 		return errors.New("AUTH_JWT_SECRET must be configured in production")
 	}
@@ -92,6 +108,9 @@ func run() error {
 	}
 	riskClient := risk.NewClient(cfg.RiskServiceURL)
 	ledgerService := ledger.NewService(db.Pool, riskClient)
+	if cfg.RampAPIURL != "" {
+		ledgerService.SetRampRouter(adapters.NewRampRouter(adapters.NewHTTPRamp(cfg.RampProvider, cfg.RampAPIURL, cfg.RampAPIToken)))
+	}
 	var kafkaPublisher *events.KafkaPublisher
 	if len(cfg.KafkaBrokers) > 0 {
 		kafkaPublisher = events.NewKafkaPublisher(cfg.KafkaBrokers, cfg.KafkaTopicPrefix)
@@ -110,12 +129,52 @@ func run() error {
 	if cfg.Production() {
 		checkoutMode = "live"
 	}
-	businessService := business.NewService(db.Pool, checkoutMode)
+	var checkoutRefund adapters.CheckoutRefundPort = adapters.SandboxCheckoutRefund{}
+	if cfg.CheckoutAPIURL != "" {
+		checkoutProvider := cfg.CheckoutProvider
+		if checkoutProvider == "" {
+			checkoutProvider = "live-checkout"
+		}
+		httpCheckout := adapters.NewHTTPCheckoutRefund(checkoutProvider, cfg.CheckoutAPIURL, cfg.CheckoutAPIToken)
+		checkoutRefund = httpCheckout
+		checkoutMode = httpCheckout.Mode()
+	}
+	businessService := business.NewService(db.Pool, checkoutMode, checkoutRefund)
 	branchService := branch.NewService(db.Pool, adapters.NewBTCPay(cfg.BTCPayURL, cfg.BTCPayStoreID, cfg.BTCPayAPIKey))
 	complianceService := compliance.NewService(db.Pool, adapters.NewScreening(cfg.ScreeningAPIURL, cfg.ScreeningAPIToken))
 	walletService := wallet.NewService(db.Pool, adapters.NewChain(cfg.ChainRelayURL, cfg.ChainRelayToken), cfg.Environment == "sandbox")
 	reconciliationService := reconciliation.NewService(db.Pool, cfg.Environment == "sandbox")
 	mojaloopService := mojaloop.NewService(db.Pool, adapters.NewMojaloop(cfg.MojaloopAPIURL, cfg.MojaloopAPIToken, cfg.Environment == "sandbox"), cfg.MojaloopCallbackSecret)
+	exchangeService := exchange.NewService(db.Pool, cfg.Environment)
+	if err := exchangeService.SeedSandbox(ctx); err != nil {
+		return fmt.Errorf("seed exchange sandbox: %w", err)
+	}
+	if cfg.FIXListenAddress != "" {
+		var listener net.Listener
+		if cfg.FIXTLSCertFile != "" {
+			certificate, err := tls.LoadX509KeyPair(cfg.FIXTLSCertFile, cfg.FIXTLSKeyFile)
+			if err != nil {
+				return fmt.Errorf("load FIX TLS certificate: %w", err)
+			}
+			listener, err = tls.Listen("tcp", cfg.FIXListenAddress, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+			if err != nil {
+				return fmt.Errorf("listen for TLS FIX sessions: %w", err)
+			}
+		} else {
+			listener, err = net.Listen("tcp", cfg.FIXListenAddress)
+			if err != nil {
+				return fmt.Errorf("listen for FIX sessions: %w", err)
+			}
+		}
+		fixGateway := fix.NewGateway(exchangeService, auth)
+		go func() {
+			if err := fixGateway.Serve(ctx, listener); err != nil {
+				log.Printf("FIX gateway: %v", err)
+			}
+		}()
+		defer listener.Close()
+		log.Printf("FIX 4.4 listening on %s (%s)", listener.Addr(), cfg.Environment)
+	}
 	var workflowClient *workflows.Client
 	if cfg.TemporalAddress != "" {
 		workflowClient, err = workflows.Dial(cfg.TemporalAddress, cfg.TemporalNamespace)
@@ -150,7 +209,7 @@ func run() error {
 	apiServer.SetPlatformServices(httpapi.PlatformServices{
 		Banking: bankingService, Cards: cardsService, Business: businessService,
 		Branch: branchService, Compliance: complianceService, Wallet: walletService,
-		Reconciliation: reconciliationService, Mojaloop: mojaloopService, Workflows: workflowClient,
+		Reconciliation: reconciliationService, Mojaloop: mojaloopService, Exchange: exchangeService, Workflows: workflowClient,
 	})
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
@@ -184,6 +243,23 @@ func run() error {
 			case <-ticker.C:
 				if _, err := businessService.GenerateRecurring(ctx); err != nil {
 					log.Printf("recurring invoices: %v", err)
+				}
+			}
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := exchangeService.RunScheduled(ctx); err != nil {
+					log.Printf("exchange scheduler: %v", err)
+				}
+				if err := exchangeService.MarkRisk(ctx); err != nil {
+					log.Printf("exchange risk marking: %v", err)
 				}
 			}
 		}

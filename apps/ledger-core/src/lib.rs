@@ -63,13 +63,41 @@ fn valid_tron_address(address: &str) -> bool {
         .is_ok_and(|decoded| decoded.len() == 21 && decoded[0] == 0x41)
 }
 
+fn valid_utxo_address(network: &str, address: &str) -> bool {
+    let expected_hrp = if network == "bitcoin" { "bc" } else { "ltc" };
+    if let Ok((hrp, _version, program)) = bech32::segwit::decode(address) {
+        return hrp.to_string() == expected_hrp && (program.len() == 20 || program.len() == 32);
+    }
+    let Ok(decoded) = bs58::decode(address).with_check(None).into_vec() else {
+        return false;
+    };
+    if decoded.len() != 21 {
+        return false;
+    }
+    match network {
+        "bitcoin" => matches!(decoded[0], 0x00 | 0x05),
+        "litecoin" => matches!(decoded[0], 0x30 | 0x32 | 0x05),
+        _ => false,
+    }
+}
+
+fn valid_xrp_address(address: &str) -> bool {
+    bs58::decode(address)
+        .with_alphabet(bs58::Alphabet::RIPPLE)
+        .with_check(None)
+        .into_vec()
+        .is_ok_and(|decoded| decoded.len() == 21 && decoded[0] == 0x00)
+}
+
 fn valid_address(network: &str, address: &str) -> bool {
     if is_evm_network(network) {
         valid_evm_address(address)
     } else {
         match network {
+            "bitcoin" | "litecoin" => valid_utxo_address(network, address),
             "solana" => valid_solana_address(address),
             "tron" => valid_tron_address(address),
+            "xrp" => valid_xrp_address(address),
             _ => false,
         }
     }
@@ -216,6 +244,39 @@ mod tests {
             "solana",
             "0x1111111111111111111111111111111111111111"
         ));
+    }
+
+    #[test]
+    fn utxo_addresses_validate_network_checksums_and_witness_programs() {
+        assert!(valid_address(
+            "bitcoin",
+            "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+        ));
+        assert!(valid_address(
+            "litecoin",
+            "ltc1qjmxnz78nmc8nq77wuxh25n2es7rzm5c2rkk4wh"
+        ));
+        assert!(!valid_address(
+            "litecoin",
+            "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+        ));
+        assert!(!valid_address(
+            "bitcoin",
+            "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyy"
+        ));
+        let mut legacy = vec![0x00];
+        legacy.extend_from_slice(&[1u8; 20]);
+        let legacy = bs58::encode(legacy).with_check().into_string();
+        assert!(valid_address("bitcoin", &legacy));
+        assert!(!valid_address("litecoin", &legacy));
+    }
+
+    #[test]
+    fn xrp_addresses_use_the_ripple_alphabet_and_account_prefix() {
+        assert!(valid_address("xrp", "rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3"));
+        assert!(valid_address("xrp", "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"));
+        assert!(!valid_address("xrp", "rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v4"));
+        assert!(!valid_address("xrp", "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH"));
     }
 
     #[test]

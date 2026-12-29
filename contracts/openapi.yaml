@@ -2,7 +2,7 @@ openapi: 3.1.0
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: Anytime OSS Platform API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     Sandbox-first financial platform contract. Monetary values are decimal strings
     in integer minor units. Simulator references never represent real settlement.
@@ -18,6 +18,7 @@ tags:
   - name: Cards
   - name: Business
   - name: Wallets
+  - name: Exchange
   - name: Operations
   - name: Providers
 security:
@@ -70,8 +71,13 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/QuoteInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Executable quote with deterministic routing evidence
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
         "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/conversions:
     post:
       tags: [Customer]
@@ -85,11 +91,192 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ConversionInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Completed simulation or pending live provider execution; replay returns the original conversion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conversion" }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/exchange/markets:
+    get:
+      tags: [Exchange]
+      summary: List markets with exact ticks, provider mode, and sequence numbers
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/exchange/markets/{market}/book:
+    get:
+      tags: [Exchange]
+      parameters:
+        - name: market
+          in: path
+          required: true
+          schema: { type: string, example: BTC-USD }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/exchange/stream-tickets:
+    post:
+      tags: [Exchange]
+      summary: Issue a 30-second, single-use ticket for one market WebSocket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTicketInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/exchange/ws:
+    get:
+      tags: [Exchange]
+      summary: Upgrade to sequence-aware market snapshots
+      description: Requires the short-lived single-use ticket from the ticket endpoint. Bearer tokens are not accepted in the URL. Each snapshot contains market, book, and public trades at one consistent sequence.
+      security: []
+      parameters:
+        - name: market
+          in: query
+          required: true
+          schema: { type: string, example: BTC-USD }
+        - name: ticket
+          in: query
+          required: true
+          schema: { type: string, minLength: 40, maxLength: 128 }
+      responses:
+        "101": { description: WebSocket upgrade successful }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/exchange/orders:
+    get:
+      tags: [Exchange]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Exchange]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExchangeOrderInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/exchange/orders/{id}/cancel:
+    post:
+      tags: [Exchange]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/exchange/trades:
+    get:
+      tags: [Exchange]
+      parameters:
+        - name: market
+          in: query
+          schema: { type: string, example: BTC-USD }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/exchange/recurring:
+    get:
+      tags: [Exchange]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Exchange]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecurringBuyInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+  /v1/exchange/recurring/{id}:
+    patch:
+      tags: [Exchange]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [pause, resume, cancel] }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/derivatives/positions:
+    get:
+      tags: [Exchange]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Exchange]
+      description: Launch-flag and step-up controlled sandbox institutional product.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DerivativeInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/derivatives/positions/{id}/close:
+    post:
+      tags: [Exchange]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/lending/loans:
+    get:
+      tags: [Exchange]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Exchange]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoanInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/lending/loans/{id}/repay:
+    post:
+      tags: [Exchange]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/yield/positions:
+    get:
+      tags: [Exchange]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Exchange]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/YieldInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/yield/positions/{id}/unstake:
+    post:
+      tags: [Exchange]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
   /v1/wallets:
     get:
       tags: [Wallets]
@@ -142,7 +329,11 @@ paths:
     get:
       tags: [Banking]
       responses:
-        "200": { $ref: "#/components/responses/Resource" }
+        "200":
+          description: Bank transfer register
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankTransferList" }
     post:
       tags: [Banking]
       requestBody:
@@ -151,7 +342,11 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/BankTransferInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Recorded bank transfer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankTransfer" }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /v1/bank/transfers/{id}/sandbox-result:
@@ -170,6 +365,35 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Resource" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/payouts:
+    get:
+      tags: [Banking]
+      summary: List outgoing bank payouts
+      responses:
+        "200":
+          description: Push-direction transfers using the standard bank settlement lifecycle
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankTransferList" }
+    post:
+      tags: [Banking]
+      summary: Create an outgoing bank payout
+      description: Reserves available cash and reuses the existing ACH, wire, or RTP settlement and return lifecycle. Early availability is not supported for payouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PayoutInput" }
+      responses:
+        "201":
+          description: Recorded payout; replay returns the original instruction
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankTransfer" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/mojaloop/transfers:
     get:
       tags: [Banking]
@@ -230,6 +454,34 @@ paths:
       tags: [Cards]
       responses:
         "200": { $ref: "#/components/responses/Resource" }
+  /v1/card-disputes:
+    get:
+      tags: [Cards]
+      summary: List card disputes and resolution state
+      responses:
+        "200":
+          description: Customer-visible disputes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CardDisputeList" }
+    post:
+      tags: [Cards]
+      summary: Open one full or partial dispute for a cleared authorization
+      description: Optional provisional credit is posted immediately. A lost or withdrawn outcome reverses that credit only when sufficient available cash remains.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DisputeInput" }
+      responses:
+        "201":
+          description: Opened dispute; identical replay returns the original record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CardDispute" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/invoices:
     get:
       tags: [Business]
@@ -284,7 +536,11 @@ paths:
     get:
       tags: [Business]
       responses:
-        "200": { $ref: "#/components/responses/Resource" }
+        "200":
+          description: Checkout register including cumulative refunded gross amounts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MerchantCheckoutList" }
     post:
       tags: [Business]
       requestBody:
@@ -293,15 +549,53 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CheckoutInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Created merchant checkout
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MerchantCheckout" }
         "400": { $ref: "#/components/responses/Error" }
   /v1/checkouts/{id}/sandbox-settle:
     post:
       tags: [Business]
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       responses:
-        "200": { $ref: "#/components/responses/Resource" }
+        "200":
+          description: Simulated settled checkout; no real settlement is implied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MerchantCheckout" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/refunds:
+    get:
+      tags: [Business]
+      summary: List merchant checkout refunds
+      responses:
+        "200":
+          description: Refund register with exact proportional fee rebates and provider state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MerchantRefundList" }
+    post:
+      tags: [Business]
+      summary: Refund a settled checkout in full or in part
+      description: Computes a cumulative proportional fee rebate, reserves net merchant cash while live settlement is pending, and permits only one pending refund per checkout. Simulator refunds complete immediately with explicitly simulated evidence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefundInput" }
+      responses:
+        "201":
+          description: Completed simulation or pending live refund; identical replay returns the original record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MerchantRefund" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/branches:
     get:
       tags: [Customer]
@@ -332,6 +626,27 @@ paths:
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
+  /v1/accounting/export:
+    get:
+      tags: [Business]
+      summary: Stream balanced accounting entries as CSV
+      description: Exports every entry for each immutable ledger transaction touching the customer's accounts, including system-side entries. Date-only values are accepted; the end bound is exclusive.
+      parameters:
+        - name: from
+          in: query
+          description: Inclusive RFC3339 timestamp or YYYY-MM-DD date
+          schema: { type: string, examples: ["2026-01-01", "2026-01-01T00:00:00Z"] }
+        - name: to
+          in: query
+          description: Exclusive RFC3339 timestamp or YYYY-MM-DD date; must be after from
+          schema: { type: string, examples: ["2026-02-01", "2026-02-01T00:00:00Z"] }
+      responses:
+        "200":
+          description: Balanced transaction and entry records in integer minor units
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
   /v1/channels/whatsapp/link-code:
     post:
       tags: [Customer]
@@ -432,6 +747,29 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Resource" }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/cards/disputes/{id}/resolve:
+    post:
+      tags: [Operations]
+      summary: Resolve an open card dispute
+      description: Requires treasury or operations-admin RBAC and step-up verification. Repeating the same outcome is safe; changing a terminal outcome is rejected.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DisputeResolutionInput" }
+      responses:
+        "200":
+          description: Resolved dispute with any required append-only credit correction
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CardDispute" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/ops/audit:
     get:
       tags: [Operations]
@@ -501,13 +839,51 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Resource" }
         "401": { $ref: "#/components/responses/Error" }
+  /v1/providers/ramp/webhook:
+    post:
+      tags: [Providers]
+      summary: Finalize a pending ramp conversion from signed provider evidence
+      description: Verifies HMAC-SHA256 over the raw request body, deduplicates provider event IDs, and binds the provider reference to the conversion. Completion posts existing entries; failure appends offsets and reverses the reservation.
+      security: []
+      parameters:
+        - name: X-Anytime-Signature-256
+          in: header
+          required: true
+          schema: { type: string, pattern: '^sha256=[0-9a-f]{64}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RampProviderEvent" }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
   /v1/providers/checkout/webhook:
     post:
       tags: [Providers]
+      summary: Settle a checkout or finalize a refund from signed provider evidence
+      description: Verifies HMAC-SHA256 over the raw request body with CHECKOUT_WEBHOOK_SECRET. Refund completion posts the existing reservation once; failure appends exact offsets and releases the reservation. Provider event IDs and payload hashes are deduplicated, and live simulated evidence is rejected.
       security: []
+      parameters:
+        - name: X-Anytime-Signature-256
+          in: header
+          required: true
+          schema: { type: string, pattern: '^sha256=[0-9a-f]{64}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckoutProviderEvent" }
       responses:
         "200": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -565,6 +941,52 @@ components:
         quoteId: { type: string, format: uuid }
         destinationAddress: { type: string, minLength: 8, maxLength: 128 }
         idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    Quote:
+      type: object
+      required: [id, asset, network, fundingAmountMinor, vendorFeeMinor, platformFeeMinor, networkFeeMinor, totalFeeMinor, payoutAmountMinor, payoutAtomic, assetDecimals, status, expiresAt, provider, providerMode, providerQuoteReference, routingStrategy, candidateCount]
+      properties:
+        id: { type: string, format: uuid }
+        asset: { type: string, enum: [USDC, USDT] }
+        network: { type: string, enum: [ethereum, solana, tron] }
+        fundingAmountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        vendorFeeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        platformFeeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        networkFeeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        totalFeeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        payoutAmountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        payoutAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        assetDecimals: { type: integer, const: 6 }
+        status: { type: string, enum: [open, used, expired, cancelled] }
+        expiresAt: { type: string, format: date-time }
+        provider: { type: string, minLength: 1 }
+        providerMode: { type: string, enum: [simulator, live] }
+        providerQuoteReference: { type: string, minLength: 1 }
+        routingStrategy: { type: string, const: best_total_fee }
+        candidateCount: { type: integer, minimum: 1 }
+    Conversion:
+      type: object
+      required: [id, quoteId, status, destinationAddress, providerReference, settlementReference, providerMode, provider, routingStrategy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        quoteId: { type: string, format: uuid }
+        status: { type: string, enum: [pending, completed, failed, reversed] }
+        destinationAddress: { type: string }
+        providerReference: { type: string, minLength: 1 }
+        settlementReference: { type: string, description: Empty while a live execution is pending; signed completion evidence is persisted after callback. }
+        providerMode: { type: string, enum: [simulator, live] }
+        provider: { type: string, minLength: 1 }
+        routingStrategy: { type: string, const: best_total_fee }
+        createdAt: { type: string, format: date-time }
+    RampProviderEvent:
+      type: object
+      required: [eventId, conversionId, providerReference, outcome]
+      properties:
+        eventId: { type: string, minLength: 1 }
+        conversionId: { type: string, format: uuid }
+        providerReference: { type: string, minLength: 1 }
+        outcome: { type: string, enum: [completed, failed] }
+        settlementReference: { type: string, description: Required for completion; simulated references are rejected for live providers. }
+        failureCode: { type: string }
     WalletInput:
       type: object
       required: [label, asset, network, address]
@@ -591,6 +1013,40 @@ components:
         amountMinor: { $ref: "#/components/schemas/MinorUnits" }
         idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
         earlyAvailable: { type: boolean, default: false }
+    PayoutInput:
+      type: object
+      required: [bankAccountId, rail, counterpartyName, counterpartyAccountRef, amountMinor, idempotencyKey]
+      properties:
+        bankAccountId: { type: string, format: uuid }
+        rail: { type: string, enum: [ach, wire, rtp] }
+        counterpartyName: { type: string, minLength: 2, maxLength: 100 }
+        counterpartyAccountRef: { type: string, minLength: 1, maxLength: 128 }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    BankTransfer:
+      type: object
+      required: [id, bankAccountId, rail, direction, counterpartyName, amountMinor, status, providerReference, earlyAvailable, providerMode, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        bankAccountId: { type: string, format: uuid }
+        rail: { type: string, enum: [ach, wire, rtp] }
+        direction: { type: string, enum: [push, pull] }
+        counterpartyName: { type: string }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        status: { type: string, enum: [pending, initiated, settled, returned, failed, cancelled] }
+        providerReference: { type: string }
+        failureCode: { type: string }
+        earlyAvailable: { type: boolean }
+        providerMode: { type: string, enum: [simulator, live] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    BankTransferList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BankTransfer" }
     MojaloopTransferInput:
       type: object
       required: [payeeFspId, payeePartyId, amountMinor, currency, idempotencyKey]
@@ -638,6 +1094,39 @@ components:
         online: { type: boolean, default: false }
         international: { type: boolean, default: false }
         idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    DisputeInput:
+      type: object
+      required: [authorizationId, amountMinor, reason, provisionalCredit, idempotencyKey]
+      properties:
+        authorizationId: { type: string, format: uuid }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+        provisionalCredit: { type: boolean, default: false }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    DisputeResolutionInput:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [won, lost, withdrawn] }
+    CardDispute:
+      type: object
+      required: [id, authorizationId, amountMinor, reason, status, provisionalCredit, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        authorizationId: { type: string, format: uuid }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        reason: { type: string }
+        status: { type: string, enum: [open, won, lost, withdrawn] }
+        provisionalCredit: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time }
+    CardDisputeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/CardDispute" }
     InvoiceInput:
       type: object
       required: [customerName, customerEmail, items, taxMinor, recurrence, dueAt, publish]
@@ -678,3 +1167,123 @@ components:
         network: { type: string, enum: [ethereum, solana, tron] }
         amountMinor: { $ref: "#/components/schemas/MinorUnits" }
         depositAddress: { type: string, minLength: 8, maxLength: 128 }
+    MerchantCheckout:
+      type: object
+      required: [id, asset, network, amountMinor, feeMinor, netMinor, refundedAmountMinor, depositAddress, status, providerReference, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        asset: { type: string, enum: [USDC, USDT] }
+        network: { type: string, enum: [ethereum, solana, tron] }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        feeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        netMinor: { $ref: "#/components/schemas/MinorUnits" }
+        refundedAmountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        depositAddress: { type: string }
+        status: { type: string, enum: [open, settled, partially_refunded, refunded, expired, cancelled] }
+        providerReference: { type: string }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    MerchantCheckoutList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MerchantCheckout" }
+    RefundInput:
+      type: object
+      required: [checkoutId, amountMinor, reason, idempotencyKey]
+      properties:
+        checkoutId: { type: string, format: uuid }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        reason: { type: string, minLength: 2, maxLength: 500 }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    MerchantRefund:
+      type: object
+      required: [id, checkoutId, amountMinor, feeRebateMinor, netMinor, reason, status, provider, providerMode, providerReference, settlementReference, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        checkoutId: { type: string, format: uuid }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        feeRebateMinor: { $ref: "#/components/schemas/MinorUnits", description: Cumulative proportional rebate assigned to this refund; sequential refunds restore the exact original fee. }
+        netMinor: { $ref: "#/components/schemas/MinorUnits", description: Gross refund minus fee rebate; this is the merchant cash debit. }
+        reason: { type: string }
+        status: { type: string, enum: [pending, completed, failed] }
+        provider: { type: string }
+        providerMode: { type: string, enum: [simulator, live] }
+        providerReference: { type: string }
+        settlementReference: { type: string, description: Empty while a live refund is pending; signed completion evidence is required for live finalization. }
+        createdAt: { type: string, format: date-time }
+    MerchantRefundList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MerchantRefund" }
+    CheckoutProviderEvent:
+      type: object
+      required: [eventId]
+      properties:
+        eventId: { type: string, minLength: 1 }
+        eventType: { type: string, enum: [checkout.settled, checkout.refund, refund.completed, refund.failed], default: checkout.settled }
+        checkoutId: { type: string, format: uuid, description: Required for checkout.settled. }
+        refundId: { type: string, format: uuid, description: Required for all refund event types. }
+        providerReference: { type: string, description: Required for refund events and must match the executing provider reference. }
+        outcome: { type: string, enum: [completed, failed], description: Required for checkout.refund; inferred from refund.completed or refund.failed. }
+        settlementReference: { type: string, description: Required for live refund completion; simulated evidence is rejected for live providers. }
+        failureCode: { type: string }
+    StreamTicketInput:
+      type: object
+      required: [market]
+      properties:
+        market: { type: string, example: BTC-USD }
+    ExchangeOrderInput:
+      type: object
+      required: [market, side, orderType, quantityAtomic, clientOrderId]
+      properties:
+        market: { type: string, example: BTC-USD }
+        side: { type: string, enum: [buy, sell] }
+        orderType: { type: string, enum: [market, limit, stop_limit, bracket, twap] }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        limitPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        stopPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        takeProfitTicks: { $ref: "#/components/schemas/MinorUnits" }
+        timeInForce: { type: string, enum: [GTC, IOC, FOK, GTD], default: GTC }
+        twapSlices: { type: integer, minimum: 0, maximum: 100 }
+        twapIntervalSeconds: { type: integer, minimum: 0, maximum: 86400 }
+        clientOrderId: { type: string, minLength: 8, maxLength: 128 }
+    RecurringBuyInput:
+      type: object
+      required: [market, amountMinor, cadence]
+      properties:
+        market: { type: string, example: BTC-USD }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        cadence: { type: string, enum: [daily, weekly, monthly] }
+    DerivativeInput:
+      type: object
+      required: [market, side, quantityAtomic, leverage, idempotencyKey]
+      properties:
+        market: { type: string, example: BTC-USD }
+        side: { type: string, enum: [long, short] }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        leverage: { type: integer, minimum: 1, maximum: 20 }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    LoanInput:
+      type: object
+      required: [collateralAsset, collateralAtomic, principalMinor, annualRateBps, idempotencyKey]
+      properties:
+        collateralAsset: { type: string, enum: [BTC, ETH, SOL, LTC, XRP, TRX] }
+        collateralAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        principalMinor: { $ref: "#/components/schemas/MinorUnits" }
+        annualRateBps: { type: integer, minimum: 1, maximum: 10000 }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    YieldInput:
+      type: object
+      required: [asset, protocol, amountAtomic, annualRateBps, idempotencyKey]
+      properties:
+        asset: { type: string, enum: [BTC, ETH, SOL, LTC, XRP, TRX, USDC, USDT] }
+        protocol: { type: string, minLength: 2, maxLength: 120 }
+        amountAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        annualRateBps: { type: integer, minimum: 0, maximum: 10000 }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }

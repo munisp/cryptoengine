@@ -52,7 +52,7 @@ export function ActivityList({ items, filter = "all" }: { items: ActivityItem[];
     if (filter === "debit") return item.amountMinor.startsWith("-");
     return true;
   });
-  if (!visible.length) return <EmptyState title="No activity in this view" detail="Try another filter or complete a sandbox conversion." />;
+  if (!visible.length) return <EmptyState title="No activity in this view" detail="Try another filter or complete a conversion." />;
   return <div className="activity-list">{visible.map((item) => {
     const isOpen = expanded === item.id;
     return <div className={`activity-row ${isOpen ? "open" : ""}`} key={`${item.id}-${item.reference}`}>

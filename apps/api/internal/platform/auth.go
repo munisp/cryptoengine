@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -71,12 +73,49 @@ func (a *AuthService) IssueDemo(ctx context.Context) (domain.AuthSession, error)
 	return domain.AuthSession{Token: signed, User: user}, err
 }
 
+func (a *AuthService) IssuePasskeySession(ctx context.Context, userID string) (domain.AuthSession, error) {
+	user, err := a.UserByID(ctx, userID)
+	if err != nil {
+		return domain.AuthSession{}, err
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return domain.AuthSession{}, err
+	}
+	token := "atp_" + base64.RawURLEncoding.EncodeToString(secret)
+	hash := sha256.Sum256([]byte(token))
+	if _, err := a.pool.Exec(ctx, `INSERT INTO auth_sessions(id,user_id,token_hash,kind,step_up,expires_at)
+		VALUES($1,$2,$3,'passkey',true,$4)`, uuid.NewString(), userID, hash[:], time.Now().UTC().Add(12*time.Hour)); err != nil {
+		return domain.AuthSession{}, err
+	}
+	user.StepUp = true
+	return domain.AuthSession{Token: token, User: user}, nil
+}
+
+func (a *AuthService) userFromPasskeySession(ctx context.Context, token string) (domain.User, error) {
+	hash := sha256.Sum256([]byte(token))
+	var user domain.User
+	var sessionID string
+	err := a.pool.QueryRow(ctx, `SELECT s.id,u.id,u.full_name,u.email,u.kyc_status,u.roles FROM auth_sessions s
+		JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.kind='passkey' AND s.revoked_at IS NULL AND s.expires_at>now()`, hash[:]).
+		Scan(&sessionID, &user.ID, &user.FullName, &user.Email, &user.KYCStatus, &user.Roles)
+	if err != nil {
+		return domain.User{}, errors.New("invalid or expired passkey session")
+	}
+	_, _ = a.pool.Exec(ctx, `UPDATE auth_sessions SET last_seen_at=now() WHERE id=$1`, sessionID)
+	user.StepUp = true
+	return user, nil
+}
+
 func (a *AuthService) UserFromAuthorization(ctx context.Context, authorization string) (domain.User, error) {
 	if !strings.HasPrefix(authorization, "Bearer ") {
 		return domain.User{}, errors.New("missing bearer token")
 	}
 	claims := &tokenClaims{}
 	raw := strings.TrimPrefix(authorization, "Bearer ")
+	if strings.HasPrefix(raw, "atp_") {
+		return a.userFromPasskeySession(ctx, raw)
+	}
 	var token *jwt.Token
 	var err error
 	if a.oidc.JWKSURL != "" {

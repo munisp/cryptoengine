@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/munisp/cryptoengine/apps/api/internal/adapters"
 	"github.com/munisp/cryptoengine/apps/api/internal/domain"
 	"github.com/munisp/cryptoengine/apps/api/internal/events"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledgercore"
@@ -22,10 +23,17 @@ type Service struct {
 	pool      *pgxpool.Pool
 	risk      *risk.Client
 	publisher events.Publisher
+	ramp      *adapters.RampRouter
 }
 
 func NewService(pool *pgxpool.Pool, riskClient *risk.Client) *Service {
-	return &Service{pool: pool, risk: riskClient, publisher: events.LogPublisher{}}
+	return &Service{pool: pool, risk: riskClient, publisher: events.LogPublisher{}, ramp: adapters.NewSandboxRampRouter()}
+}
+
+func (s *Service) SetRampRouter(router *adapters.RampRouter) {
+	if router != nil {
+		s.ramp = router
+	}
 }
 
 func (s *Service) SetPublisher(publisher events.Publisher) {
@@ -41,35 +49,32 @@ func (s *Service) CreateQuote(ctx context.Context, userID, asset, network string
 	if asset != "USDC" && asset != "USDT" {
 		return domain.Quote{}, domain.NewError("validation", "Asset must be USDC or USDT")
 	}
-	fees := map[string]uint64{"ethereum": 250, "solana": 5, "tron": 100}
-	networkFee, ok := fees[network]
-	if !ok {
-		return domain.Quote{}, domain.NewError("validation", "Unsupported network")
-	}
-	calculation, err := ledgercore.CalculateQuote(funding, networkFee)
+	selected, candidateCount, err := s.ramp.BestQuote(ctx, adapters.RampQuoteRequest{UserID: userID, Asset: asset, Network: network, FundingMinor: funding})
 	if err != nil {
-		return domain.Quote{}, domain.NewError("fee_exhaustion", err.Error())
+		return domain.Quote{}, domain.NewError("provider_unavailable", "No ramp provider returned a valid executable quote")
 	}
 	quote := domain.Quote{
 		ID: uuid.NewString(), Asset: asset, Network: network,
 		FundingAmountMinor: strconv.FormatUint(funding, 10),
-		VendorFeeMinor:     strconv.FormatUint(calculation.VendorFeeMinor, 10),
-		PlatformFeeMinor:   strconv.FormatUint(calculation.PlatformFeeMinor, 10),
-		NetworkFeeMinor:    strconv.FormatUint(calculation.NetworkFeeMinor, 10),
-		TotalFeeMinor:      strconv.FormatUint(calculation.TotalFeeMinor, 10),
-		PayoutAmountMinor:  strconv.FormatUint(calculation.PayoutMinor, 10),
-		PayoutAtomic:       strconv.FormatUint(calculation.PayoutMinor*10_000, 10),
+		VendorFeeMinor:     strconv.FormatUint(selected.VendorFeeMinor, 10),
+		PlatformFeeMinor:   strconv.FormatUint(selected.PlatformFeeMinor, 10),
+		NetworkFeeMinor:    strconv.FormatUint(selected.NetworkFeeMinor, 10),
+		TotalFeeMinor:      strconv.FormatUint(selected.TotalFeeMinor, 10),
+		PayoutAmountMinor:  strconv.FormatUint(selected.PayoutMinor, 10),
+		PayoutAtomic:       strconv.FormatUint(selected.PayoutMinor*10_000, 10),
 		AssetDecimals:      6, Status: "open", ExpiresAt: time.Now().UTC().Add(60 * time.Second).Format(time.RFC3339),
-		Provider: "sandbox-ramp", ProviderMode: "simulator",
+		Provider: selected.Provider, ProviderMode: selected.ProviderMode, ProviderQuoteReference: selected.ProviderQuoteReference,
+		RoutingStrategy: "best_total_fee", CandidateCount: candidateCount,
 	}
 	_, err = s.pool.Exec(ctx, `INSERT INTO quotes(
 		id, user_id, asset, network, funding_amount_minor, vendor_fee_minor, platform_fee_minor,
 		network_fee_minor, total_fee_minor, payout_amount_minor, payout_atomic, asset_decimals,
-		status, provider, provider_mode, expires_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		status, provider, provider_mode, provider_quote_reference, routing_strategy, candidate_count, expires_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
 		quote.ID, userID, quote.Asset, quote.Network, quote.FundingAmountMinor, quote.VendorFeeMinor,
 		quote.PlatformFeeMinor, quote.NetworkFeeMinor, quote.TotalFeeMinor, quote.PayoutAmountMinor,
-		quote.PayoutAtomic, quote.AssetDecimals, quote.Status, quote.Provider, quote.ProviderMode, quote.ExpiresAt)
+		quote.PayoutAtomic, quote.AssetDecimals, quote.Status, quote.Provider, quote.ProviderMode,
+		quote.ProviderQuoteReference, quote.RoutingStrategy, quote.CandidateCount, quote.ExpiresAt)
 	return quote, err
 }
 
@@ -161,21 +166,31 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 	var balanceText string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN e.direction='credit' THEN e.amount_minor ELSE -e.amount_minor END),0)::text
 		FROM ledger_entries e JOIN ledger_transactions t ON t.id=e.transaction_id
-		WHERE e.account_id=$1 AND t.status IN ('posted','reversed')`, cashID).Scan(&balanceText); err != nil {
+		WHERE e.account_id=$1 AND (t.status IN ('posted','reversed') OR (t.status='pending' AND t.kind IN ('stablecoin_conversion','merchant_refund')))`, cashID).Scan(&balanceText); err != nil {
 		return domain.Conversion{}, err
 	}
 	balance, _ := strconv.ParseUint(balanceText, 10, 64)
 	if balance < funding {
 		return domain.Conversion{}, domain.NewError("insufficient_funds", "Available cash balance is insufficient")
 	}
-	transactionID := uuid.NewString()
-	conversion := domain.Conversion{
-		ID: uuid.NewString(), QuoteID: quote.ID, Status: "completed",
-		DestinationAddress:  input.DestinationAddress,
-		ProviderReference:   "sandbox-ramp-" + uuid.NewString(),
-		SettlementReference: "simulated:" + uuid.NewString(),
-		ProviderMode:        "simulator", CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	conversionID := uuid.NewString()
+	execution, err := s.ramp.Execute(ctx, quote.Provider, adapters.RampExecuteRequest{
+		ConversionID: conversionID, IdempotencyKey: input.IdempotencyKey, UserID: userID,
+		DestinationAddress: input.DestinationAddress, Quote: adapterRampQuote(quote), Asset: quote.Asset, Network: quote.Network,
+	})
+	if err != nil {
+		return domain.Conversion{}, domain.NewError("provider_unavailable", "Selected ramp provider could not execute the conversion")
 	}
+	if execution.Status != "completed" && execution.Status != "pending" || execution.ProviderReference == "" {
+		return domain.Conversion{}, domain.NewError("provider_unavailable", "Selected ramp provider returned an invalid execution")
+	}
+	conversion := domain.Conversion{
+		ID: conversionID, QuoteID: quote.ID, Status: execution.Status,
+		DestinationAddress: input.DestinationAddress, ProviderReference: execution.ProviderReference,
+		SettlementReference: execution.SettlementReference, ProviderMode: quote.ProviderMode,
+		Provider: quote.Provider, RoutingStrategy: quote.RoutingStrategy, CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	transactionID := uuid.NewString()
 	entries := []struct {
 		account, direction, amount string
 	}{
@@ -186,19 +201,32 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 		{networkID, "credit", quote.NetworkFeeMinor},
 	}
 	var debits, credits []uint64
+	filtered := entries[:0]
 	for _, entry := range entries {
-		value, _ := strconv.ParseUint(entry.amount, 10, 64)
+		value, parseErr := strconv.ParseUint(entry.amount, 10, 64)
+		if parseErr != nil {
+			return domain.Conversion{}, domain.NewError("ledger_invariant", "Generated entry amount is invalid")
+		}
+		if value == 0 {
+			continue
+		}
+		filtered = append(filtered, entry)
 		if entry.direction == "debit" {
 			debits = append(debits, value)
 		} else {
 			credits = append(credits, value)
 		}
 	}
+	entries = filtered
 	if !ledgercore.ValidateBalanced(debits, credits) {
 		return domain.Conversion{}, domain.NewError("ledger_invariant", "Generated entries are not balanced")
 	}
+	transactionStatus := "pending"
+	if conversion.Status == "completed" {
+		transactionStatus = "posted"
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO ledger_transactions(id, reference, idempotency_key, kind, status)
-		VALUES($1,$2,$3,'stablecoin_conversion','posted')`, transactionID, "conversion:"+conversion.ID, "conversion:"+input.IdempotencyKey); err != nil {
+		VALUES($1,$2,$3,'stablecoin_conversion',$4)`, transactionID, "conversion:"+conversion.ID, "conversion:"+input.IdempotencyKey, transactionStatus); err != nil {
 		return domain.Conversion{}, err
 	}
 	for _, entry := range entries {
@@ -208,25 +236,44 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 		}
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO conversions(id, user_id, quote_id, ledger_transaction_id, destination_address,
-		status, provider_reference, settlement_reference, provider_mode)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, conversion.ID, userID, quote.ID, transactionID,
+		status, provider_reference, settlement_reference, provider_mode, provider, routing_strategy)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, conversion.ID, userID, quote.ID, transactionID,
 		conversion.DestinationAddress, conversion.Status, conversion.ProviderReference,
-		conversion.SettlementReference, conversion.ProviderMode); err != nil {
+		conversion.SettlementReference, conversion.ProviderMode, conversion.Provider, conversion.RoutingStrategy); err != nil {
 		return domain.Conversion{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE quotes SET status='used' WHERE id=$1`, quote.ID); err != nil {
 		return domain.Conversion{}, err
 	}
-	if err = insertOutbox(ctx, tx, "ledger.posted", transactionID, map[string]any{"conversionId": conversion.ID, "transactionId": transactionID}); err != nil {
+	ledgerEvent := "ledger.pending"
+	if conversion.Status == "completed" {
+		ledgerEvent = "ledger.posted"
+	}
+	if err = insertOutbox(ctx, tx, ledgerEvent, transactionID, map[string]any{"conversionId": conversion.ID, "transactionId": transactionID}); err != nil {
 		return domain.Conversion{}, err
 	}
-	if err = insertOutbox(ctx, tx, "conversion.completed", conversion.ID, map[string]any{"conversion": conversion, "risk": decision}); err != nil {
+	conversionEvent := "conversion.pending"
+	if conversion.Status == "completed" {
+		conversionEvent = "conversion.completed"
+	}
+	if err = insertOutbox(ctx, tx, conversionEvent, conversion.ID, map[string]any{"conversion": conversion, "risk": decision}); err != nil {
 		return domain.Conversion{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return domain.Conversion{}, err
 	}
 	return conversion, nil
+}
+
+func adapterRampQuote(quote domain.Quote) adapters.RampQuote {
+	vendor, _ := strconv.ParseUint(quote.VendorFeeMinor, 10, 64)
+	platform, _ := strconv.ParseUint(quote.PlatformFeeMinor, 10, 64)
+	network, _ := strconv.ParseUint(quote.NetworkFeeMinor, 10, 64)
+	total, _ := strconv.ParseUint(quote.TotalFeeMinor, 10, 64)
+	payout, _ := strconv.ParseUint(quote.PayoutAmountMinor, 10, 64)
+	return adapters.RampQuote{Provider: quote.Provider, ProviderMode: quote.ProviderMode,
+		ProviderQuoteReference: quote.ProviderQuoteReference, VendorFeeMinor: vendor, PlatformFeeMinor: platform,
+		NetworkFeeMinor: network, TotalFeeMinor: total, PayoutMinor: payout}
 }
 
 func inputDestinationNetwork(ctx context.Context, pool *pgxpool.Pool, userID, quoteID string) string {
@@ -252,7 +299,8 @@ func quoteByIDQuerier(ctx context.Context, q querier, userID, quoteID string, lo
 	var expires time.Time
 	query := `SELECT id, asset, network, funding_amount_minor::text, vendor_fee_minor::text,
 		platform_fee_minor::text, network_fee_minor::text, total_fee_minor::text, payout_amount_minor::text,
-		payout_atomic::text, asset_decimals, status, provider, provider_mode, expires_at
+		payout_atomic::text, asset_decimals, status, provider, provider_mode, provider_quote_reference,
+		routing_strategy, candidate_count, expires_at
 		FROM quotes WHERE id=$1 AND user_id=$2`
 	if lock {
 		query += " FOR UPDATE"
@@ -260,7 +308,8 @@ func quoteByIDQuerier(ctx context.Context, q querier, userID, quoteID string, lo
 	err := q.QueryRow(ctx, query, quoteID, userID).Scan(&quote.ID, &quote.Asset, &quote.Network,
 		&quote.FundingAmountMinor, &quote.VendorFeeMinor, &quote.PlatformFeeMinor, &quote.NetworkFeeMinor,
 		&quote.TotalFeeMinor, &quote.PayoutAmountMinor, &quote.PayoutAtomic, &quote.AssetDecimals,
-		&quote.Status, &quote.Provider, &quote.ProviderMode, &expires)
+		&quote.Status, &quote.Provider, &quote.ProviderMode, &quote.ProviderQuoteReference,
+		&quote.RoutingStrategy, &quote.CandidateCount, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quote, domain.NewError("not_found", "Quote not found")
 	}
@@ -301,11 +350,11 @@ func findConversionByKeyQuerier(ctx context.Context, q querier, userID, key stri
 	var conversion domain.Conversion
 	var created time.Time
 	err := q.QueryRow(ctx, `SELECT c.id, c.quote_id, c.status, c.destination_address, c.provider_reference,
-		c.settlement_reference, c.provider_mode, c.created_at FROM conversions c
+		c.settlement_reference, c.provider_mode, c.provider, c.routing_strategy, c.created_at FROM conversions c
 		JOIN ledger_transactions t ON t.id=c.ledger_transaction_id
 		WHERE c.user_id=$1 AND t.idempotency_key=$2`, userID, key).Scan(&conversion.ID, &conversion.QuoteID,
 		&conversion.Status, &conversion.DestinationAddress, &conversion.ProviderReference,
-		&conversion.SettlementReference, &conversion.ProviderMode, &created)
+		&conversion.SettlementReference, &conversion.ProviderMode, &conversion.Provider, &conversion.RoutingStrategy, &created)
 	conversion.CreatedAt = created.UTC().Format(time.RFC3339)
 	return conversion, err
 }
@@ -314,7 +363,8 @@ func (s *Service) Accounts(ctx context.Context, userID string) ([]domain.Account
 	rows, err := s.pool.Query(ctx, `SELECT a.id, a.kind, a.currency,
 		COALESCE(sum(CASE WHEN e.direction=a.normal_balance THEN e.amount_minor ELSE -e.amount_minor END),0)::text,
 		a.normal_balance FROM accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id AND EXISTS(
-			SELECT 1 FROM ledger_transactions t WHERE t.id=e.transaction_id AND t.status IN ('posted','reversed'))
+			SELECT 1 FROM ledger_transactions t WHERE t.id=e.transaction_id AND
+				(t.status IN ('posted','reversed') OR (t.status='pending' AND t.kind IN ('stablecoin_conversion','merchant_refund'))))
 		WHERE a.user_id=$1 GROUP BY a.id, a.kind, a.currency, a.normal_balance ORDER BY a.kind`, userID)
 	if err != nil {
 		return nil, err
@@ -356,8 +406,11 @@ func (s *Service) CreateWallet(ctx context.Context, userID string, input domain.
 	if len(input.Label) < 2 || len(input.Label) > 40 {
 		return domain.Wallet{}, domain.NewError("validation", "Wallet label must contain 2–40 characters")
 	}
-	if input.Asset != "USDC" && input.Asset != "USDT" {
-		return domain.Wallet{}, domain.NewError("validation", "Unsupported wallet asset")
+	nativeAsset := map[string]string{"bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL", "litecoin": "LTC", "xrp": "XRP", "tron": "TRX"}[input.Network]
+	stablecoin := input.Asset == "USDC" || input.Asset == "USDT"
+	stablecoinNetwork := input.Network == "ethereum" || input.Network == "solana" || input.Network == "tron"
+	if nativeAsset == "" || input.Asset != nativeAsset && (!stablecoin || !stablecoinNetwork) {
+		return domain.Wallet{}, domain.NewError("validation", "The wallet asset is not supported on the selected network")
 	}
 	if !ledgercore.ValidateAddress(input.Network, input.Address) {
 		return domain.Wallet{}, domain.NewError("invalid_address", "Address is invalid for the selected network")
@@ -378,7 +431,9 @@ func (s *Service) Activity(ctx context.Context, userID string, limit int) ([]dom
 		a.currency, t.kind, t.created_at, COALESCE(c.provider_mode,'') FROM ledger_transactions t
 		JOIN ledger_entries e ON e.transaction_id=t.id JOIN accounts a ON a.id=e.account_id
 		LEFT JOIN conversions c ON c.ledger_transaction_id=t.id
-		WHERE a.user_id=$1 AND t.status IN ('posted','reversed') ORDER BY t.created_at DESC, e.id DESC LIMIT $2`, userID, limit)
+		WHERE a.user_id=$1 AND (t.status IN ('posted','reversed') OR
+			(t.status='pending' AND t.kind='stablecoin_conversion'))
+		ORDER BY t.created_at DESC, e.id DESC LIMIT $2`, userID, limit)
 	if err != nil {
 		return nil, err
 	}

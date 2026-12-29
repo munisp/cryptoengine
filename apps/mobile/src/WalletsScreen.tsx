@@ -4,7 +4,7 @@ import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import { parseUnits } from "ethers";
 import type { Wallet, WalletBroadcast } from "@anytime/contracts";
-import { createRecoveryPhrase, isRecoveryPhraseValid, signEvmTransaction, signSolanaTransaction, signTronTransaction, vaultAddresses, type VaultAddresses } from "@anytime/wallet";
+import { createRecoveryPhrase, isRecoveryPhraseValid, signEvmTransaction, signSolanaTransaction, signTronTransaction, signUtxoTransaction, signXrpTransaction, vaultAddresses, type VaultAddresses } from "@anytime/wallet";
 import { api } from "./api";
 import { useAuth } from "./auth";
 import { Button, Loading, Message, Notice, Screen } from "./components";
@@ -12,7 +12,9 @@ import { colors, styles } from "./theme";
 
 const VAULT_KEY = "anytime_wallet_vault";
 const VAULT_FLAG = "anytime_wallet_vault_present";
-type Network = "ethereum" | "solana" | "tron";
+type Network = "bitcoin" | "ethereum" | "solana" | "litecoin" | "xrp" | "tron";
+const networks: Network[] = ["bitcoin", "ethereum", "solana", "litecoin", "xrp", "tron"];
+const nativeAssets = { bitcoin: "BTC", ethereum: "ETH", solana: "SOL", litecoin: "LTC", xrp: "XRP", tron: "TRX" } as const;
 
 export function WalletsScreen() {
   const { token } = useAuth();
@@ -113,6 +115,8 @@ export function WalletsScreen() {
           maxFeePerGas: parseUnits(maxFee, "gwei"), maxPriorityFeePerGas: parseUnits(priorityFee, "gwei"), type: 2,
         });
       } else if (network === "solana") signed = signSolanaTransaction(phrase, rawPayload);
+      else if (network === "bitcoin" || network === "litecoin") signed = signUtxoTransaction(phrase, rawPayload, network);
+      else if (network === "xrp") signed = signXrpTransaction(phrase, JSON.parse(rawPayload) as Record<string, unknown>);
       else signed = `0x${signTronTransaction(phrase, rawPayload)}`;
       setSignedPayload(signed); setNotice("Transaction signed locally. Only signed bytes can be submitted for relay.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Local signing failed"); }
@@ -122,7 +126,7 @@ export function WalletsScreen() {
   const register = async (label: string, targetNetwork: Network, address: string) => {
     if (!token) return;
     setBusy(true); setError("");
-    try { await api.createWallet(token, { label, asset: "USDC", network: targetNetwork, address }); setNotice("Public watch-only address registered. No secret material was transmitted."); await load(); }
+    try { await api.createWallet(token, { label, asset: nativeAssets[targetNetwork], network: targetNetwork, address }); setNotice("Public watch-only address registered. No secret material was transmitted."); await load(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Address registration failed"); }
     finally { setBusy(false); }
   };
@@ -162,7 +166,7 @@ export function WalletsScreen() {
     </View>
     {phrase && <View style={styles.panel}>
       <Text style={styles.sectionTitle}>Sign locally</Text>
-      <Text style={styles.inputLabel}>Network</Text><View style={[styles.row, { justifyContent: "flex-start", flexWrap: "wrap", marginBottom: 14 }]}>{(["ethereum", "solana", "tron"] as Network[]).map((item) => <Button key={item} title={item} secondary={network !== item} onPress={() => { setNetwork(item); setSignedPayload(""); }} />)}</View>
+      <Text style={styles.inputLabel}>Network</Text><View style={[styles.row, { justifyContent: "flex-start", flexWrap: "wrap", marginBottom: 14 }]}>{networks.map((item) => <Button key={item} title={item} secondary={network !== item} onPress={() => { setNetwork(item); setSignedPayload(""); }} />)}</View>
       {network === "ethereum" ? <>
         <Text style={styles.inputLabel}>Destination</Text><TextInput style={styles.input} value={destination} onChangeText={setDestination} autoCapitalize="none" autoCorrect={false} />
         <Text style={styles.inputLabel}>Value (native token)</Text><TextInput style={styles.input} value={value} onChangeText={setValue} keyboardType="decimal-pad" />
@@ -171,20 +175,20 @@ export function WalletsScreen() {
         <Text style={styles.inputLabel}>Gas limit</Text><TextInput style={styles.input} value={gasLimit} onChangeText={setGasLimit} keyboardType="number-pad" />
         <Text style={styles.inputLabel}>Max fee (gwei)</Text><TextInput style={styles.input} value={maxFee} onChangeText={setMaxFee} keyboardType="decimal-pad" />
         <Text style={styles.inputLabel}>Priority fee (gwei)</Text><TextInput style={styles.input} value={priorityFee} onChangeText={setPriorityFee} keyboardType="decimal-pad" />
-      </> : <><Text style={styles.inputLabel}>{network === "solana" ? "Serialized unsigned transaction (base64)" : "Raw transaction bytes (hex)"}</Text><TextInput style={[styles.input, { minHeight: 100, textAlignVertical: "top" }]} value={rawPayload} onChangeText={setRawPayload} multiline autoCapitalize="none" autoCorrect={false} /></>}
+      </> : <><Text style={styles.inputLabel}>{network === "solana" ? "Serialized unsigned transaction (base64)" : network === "bitcoin" || network === "litecoin" ? "Unsigned PSBT (base64)" : network === "xrp" ? "Unsigned XRP transaction (JSON)" : "Raw transaction bytes (hex)"}</Text><TextInput style={[styles.input, { minHeight: 100, textAlignVertical: "top" }]} value={rawPayload} onChangeText={setRawPayload} multiline autoCapitalize="none" autoCorrect={false} /></>}
       <Button title={busy ? "Signing…" : "Sign on this device"} disabled={busy || !backedUp} onPress={() => void sign()} />
       {signedPayload && <><Text selectable style={[styles.code, { marginVertical: 14 }]}>{signedPayload}</Text><Text style={styles.inputLabel}>Relay from a registered {network} address</Text>{networkWallets.length === 0 ? <Text style={styles.muted}>Register the derived public address above before relaying.</Text> : networkWallets.map((wallet) => <Pressable key={wallet.id} onPress={() => setSelectedWallet(wallet.id)} style={{ paddingVertical: 8 }}><Text style={{ color: relayWallet?.id === wallet.id ? colors.royal : colors.ink, fontWeight: "700" }}>{wallet.label}</Text><Text style={styles.code}>{wallet.address}</Text></Pressable>)}<View style={{ marginTop: 12 }}><Button title="Submit signed payload only" disabled={busy || !relayWallet} onPress={() => void broadcast()} /></View></>}
     </View>}
     <View style={styles.panel}>
       <Text style={styles.sectionTitle}>Add a watch-only address</Text>
       <Text style={styles.inputLabel}>Label</Text><TextInput style={styles.input} value={watchLabel} onChangeText={setWatchLabel} />
-      <Text style={styles.inputLabel}>Network</Text><View style={[styles.row, { justifyContent: "flex-start", marginBottom: 14 }]}>{(["ethereum", "solana", "tron"] as Network[]).map((item) => <Button key={item} title={item} secondary={watchNetwork !== item} onPress={() => setWatchNetwork(item)} />)}</View>
+      <Text style={styles.inputLabel}>Network</Text><View style={[styles.row, { justifyContent: "flex-start", marginBottom: 14 }]}>{networks.map((item) => <Button key={item} title={item} secondary={watchNetwork !== item} onPress={() => setWatchNetwork(item)} />)}</View>
       <Text style={styles.inputLabel}>Public address</Text><TextInput style={styles.input} value={watchAddress} onChangeText={setWatchAddress} autoCapitalize="none" autoCorrect={false} />
       <Button title="Validate and register" secondary disabled={busy} onPress={() => void register(watchLabel, watchNetwork, watchAddress)} />
     </View>
     <Text style={styles.sectionTitle}>Public address book</Text>
     {!wallets ? <Loading /> : wallets.length === 0 ? <Text style={styles.muted}>No public addresses registered.</Text> : wallets.map((wallet) => <View key={wallet.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{wallet.label}</Text><Text style={styles.muted}>{wallet.asset} · {wallet.network} · watch-only</Text><Text selectable style={styles.code}>{wallet.address}</Text></View>)}
     <Text style={styles.sectionTitle}>Signed relay history</Text>
-    {broadcasts.length === 0 ? <Text style={styles.muted}>No signed broadcasts yet.</Text> : broadcasts.map((item) => <View key={item.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{item.transactionHash || "Awaiting relay"}</Text><Text style={styles.muted}>{item.status} · {item.confirmations} confirmations</Text><Text style={styles.code}>{item.providerReference}</Text><View style={{ marginTop: 12 }}><Button title="Refresh confirmation" secondary disabled={busy} onPress={() => { if (!token) return; setBusy(true); void api.refreshBroadcast(token, item.id).then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "Refresh failed")).finally(() => setBusy(false)); }} /></View></View>)}
+    {broadcasts.length === 0 ? <Text style={styles.muted}>No signed broadcasts yet.</Text> : broadcasts.map((item) => <View key={item.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{item.transactionHash || "Awaiting relay"}</Text><Text style={styles.muted}>{item.status} · {item.confirmations} confirmations</Text><Text style={styles.code}>{item.providerReference}</Text>{item.failureReason && <Message>{item.failureReason}</Message>}<View style={[styles.row, { justifyContent: "flex-start", marginTop: 12 }]}><Button title="Refresh confirmation" secondary disabled={busy} onPress={() => { if (!token) return; setBusy(true); void api.refreshBroadcast(token, item.id).then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "Refresh failed")).finally(() => setBusy(false)); }} />{["failed", "dropped", "reorged"].includes(item.status) && <Button title="Rebroadcast" secondary disabled={busy} onPress={() => { if (!token) return; setBusy(true); void api.retryBroadcast(token, item.id).then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "Rebroadcast failed")).finally(() => setBusy(false)); }} />}</View></View>)}
   </Screen>;
 }

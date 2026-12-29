@@ -14,6 +14,7 @@
   "dependencies": {
     "@anytime/contracts": "*",
     "@anytime/wallet": "*",
+    "@simplewebauthn/browser": "^13.2.2",
     "ethers": "^6.16.0",
     "oidc-client-ts": "^3.3.0",
     "@fontsource-variable/manrope": "^5.2.8",

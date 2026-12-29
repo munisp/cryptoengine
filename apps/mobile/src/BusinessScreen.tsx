@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import type { ExpenseReport, Invoice, MerchantCheckout } from "@anytime/contracts";
+import * as Crypto from "expo-crypto";
+import type { ExpenseReport, Invoice, MerchantCheckout, MerchantRefund } from "@anytime/contracts";
 import { api } from "./api";
 import { useAuth } from "./auth";
 import { Button, Loading, Message, Notice, Screen, money, toMinor } from "./components";
@@ -13,6 +14,7 @@ export function BusinessScreen() {
   const [tab, setTab] = useState<Tab>("invoices");
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [checkouts, setCheckouts] = useState<MerchantCheckout[]>([]);
+  const [refunds, setRefunds] = useState<MerchantRefund[]>([]);
   const [report, setReport] = useState<ExpenseReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,17 +30,25 @@ export function BusinessScreen() {
   const [network, setNetwork] = useState<"ethereum" | "solana" | "tron">("ethereum");
   const [checkoutAmount, setCheckoutAmount] = useState("100.00");
   const [depositAddress, setDepositAddress] = useState("0x1111111111111111111111111111111111111111");
+  const [refundCheckoutId, setRefundCheckoutId] = useState("");
+  const [refundAmount, setRefundAmount] = useState("10.00");
+  const [refundReason, setRefundReason] = useState("Customer return");
   const [merchantName, setMerchantName] = useState("");
   const [category, setCategory] = useState("operations");
   const [expenseAmount, setExpenseAmount] = useState("50.00");
   const [expenseTax, setExpenseTax] = useState("0.00");
   const [notes, setNotes] = useState("");
+  const [exportCSV, setExportCSV] = useState("");
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [invoiceResult, checkoutResult, expenseResult] = await Promise.all([api.invoices(token), api.checkouts(token), api.expenses(token)]);
-      setInvoices(invoiceResult.items); setCheckouts(checkoutResult.items); setReport(expenseResult); setError("");
+      const [invoiceResult, checkoutResult, expenseResult, refundResult] = await Promise.all([
+        api.invoices(token), api.checkouts(token), api.expenses(token), api.refunds(token),
+      ]);
+      setInvoices(invoiceResult.items); setCheckouts(checkoutResult.items); setReport(expenseResult); setRefunds(refundResult.items);
+      setRefundCheckoutId((current) => current || checkoutResult.items.find((item) => ["settled", "partially_refunded"].includes(item.status))?.id || "");
+      setError("");
     } catch (cause) { setInvoices([]); setError(cause instanceof Error ? cause.message : "Could not load business data"); }
   }, [token]);
   useEffect(() => { void load(); }, [load]);
@@ -65,12 +75,17 @@ export function BusinessScreen() {
     });
   };
 
-  return <Screen title="Business workspace" description="Exact invoices, stablecoin checkout and category-level expense reporting.">
+  return <Screen title="Business workspace" description="Exact invoices, stablecoin checkout, merchant refunds, accounting exports and expense reporting.">
     <View style={[styles.row, { justifyContent: "flex-start", marginBottom: 18, flexWrap: "wrap" }]}>
       <Button title="Invoices" secondary={tab !== "invoices"} onPress={() => setTab("invoices")} />
       <Button title="Checkout" secondary={tab !== "checkout"} onPress={() => setTab("checkout")} />
       <Button title="Expenses" secondary={tab !== "expenses"} onPress={() => setTab("expenses")} />
     </View>
+    <View style={{ marginBottom: 16 }}><Button title="Export accounting CSV" secondary disabled={busy} onPress={() => { if (!token) return; void run(async () => {
+      const csv = await api.accountingExport(token); setExportCSV(csv);
+      return `Accounting CSV generated with ${Math.max(0, csv.trim().split("\n").length - 1)} immutable entry rows.`;
+    }); }} /></View>
+    {exportCSV !== "" && <View style={styles.panel}><Text style={styles.sectionTitle}>Accounting CSV</Text><Text style={styles.muted}>Complete customer transactions with system-side entries included.</Text><TextInput style={[styles.input, { minHeight: 120, textAlignVertical: "top" }]} value={exportCSV} multiline editable={false} selectTextOnFocus /></View>}
     {error && <Message>{error}</Message>}{notice && <Notice>{notice}</Notice>}
     {(!invoices || !report) ? <Loading /> : <>
       {tab === "invoices" && <>
@@ -102,7 +117,25 @@ export function BusinessScreen() {
           <Button title="Open checkout" disabled={busy} onPress={() => { if (!token) return; void run(async () => { const result = await api.createCheckout(token, { asset, network, amountMinor: toMinor(checkoutAmount), depositAddress }); return `Checkout opened: ${money(result.netMinor)} net after ${money(result.feeMinor)} fee.`; }); }} />
         </View>
         <Text style={styles.sectionTitle}>Merchant checkouts</Text>
-        {checkouts.length === 0 ? <Text style={styles.muted}>No checkouts yet.</Text> : checkouts.map((item) => <View key={item.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{item.asset} · {item.network}</Text><Text style={styles.muted}>{item.status} · {item.providerReference}</Text><Text style={{ fontSize: 20, fontWeight: "800", marginVertical: 8 }}>{money(item.amountMinor)} gross</Text><Text style={styles.muted}>Net {money(item.netMinor)} · fee {money(item.feeMinor)}</Text>{item.status === "open" && <View style={{ marginTop: 12 }}><Button title="Simulate settlement" secondary disabled={busy} onPress={() => { if (!token) return; void run(async () => { await api.settleCheckout(token, item.id); return "Settlement posted once with separate principal and fee entries."; }); }} /></View>}</View>)}
+        {checkouts.length === 0 ? <Text style={styles.muted}>No checkouts yet.</Text> : checkouts.map((item) => <View key={item.id} style={styles.panel}>
+          <Text style={{ fontWeight: "800" }}>{item.asset} · {item.network}</Text><Text style={styles.muted}>{item.status} · {item.providerReference}</Text>
+          <Text style={{ fontSize: 20, fontWeight: "800", marginVertical: 8 }}>{money(item.amountMinor)} gross</Text><Text style={styles.muted}>Net {money(item.netMinor)} · fee {money(item.feeMinor)} · refunded {money(item.refundedAmountMinor)}</Text>
+          {item.status === "open" && <View style={{ marginTop: 12 }}><Button title="Simulate settlement" secondary disabled={busy} onPress={() => { if (!token) return; void run(async () => { await api.settleCheckout(token, item.id); return "Settlement posted once with separate principal and fee entries."; }); }} /></View>}
+          {["settled", "partially_refunded"].includes(item.status) && <View style={{ marginTop: 12 }}><Button title="Select for refund" secondary={refundCheckoutId !== item.id} disabled={busy} onPress={() => { setRefundCheckoutId(item.id); setRefundAmount(((Number(item.amountMinor) - Number(item.refundedAmountMinor)) / 100).toString()); }} /></View>}
+        </View>)}
+        <View style={styles.panel}>
+          <Text style={styles.sectionTitle}>Refund a settled checkout</Text>
+          <Text style={styles.muted}>Fee rebates use cumulative exact arithmetic. Live pending refunds reserve net cash until signed provider evidence.</Text>
+          <Text style={styles.inputLabel}>Checkout</Text><Text selectable style={styles.code}>{refundCheckoutId || "Select a settled checkout above"}</Text>
+          <Text style={styles.inputLabel}>Refund amount (USD)</Text><TextInput style={styles.input} value={refundAmount} onChangeText={setRefundAmount} keyboardType="decimal-pad" />
+          <Text style={styles.inputLabel}>Reason</Text><TextInput style={styles.input} value={refundReason} onChangeText={setRefundReason} maxLength={500} />
+          <Button title="Create refund" disabled={busy || !refundCheckoutId} onPress={() => { if (!token || !refundCheckoutId) return; void run(async () => {
+            const result = await api.createRefund(token, { checkoutId: refundCheckoutId, amountMinor: toMinor(refundAmount), reason: refundReason, idempotencyKey: Crypto.randomUUID() });
+            return result.status === "pending" ? "Refund pending. Net cash is reserved until signed provider evidence arrives." : `Simulated refund completed: ${money(result.netMinor)} net debit and ${money(result.feeRebateMinor)} fee rebate.`;
+          }); }} />
+        </View>
+        <Text style={styles.sectionTitle}>Refund register</Text>
+        {refunds.length === 0 ? <Text style={styles.muted}>No refunds yet.</Text> : refunds.map((item) => <View key={item.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{item.reason}</Text><Text style={styles.muted}>{item.status} · {item.providerMode} · {item.provider}</Text><Text style={{ fontSize: 20, fontWeight: "800", marginVertical: 7 }}>{money(item.amountMinor)} gross</Text><Text style={styles.muted}>Net {money(item.netMinor)} · fee rebate {money(item.feeRebateMinor)}</Text><Text style={styles.muted}>{item.status === "pending" ? "Awaiting signed provider callback" : item.settlementReference || item.providerReference}</Text></View>)}
       </>}
       {tab === "expenses" && <>
         <View style={styles.panel}><Text style={styles.sectionTitle}>Expense report</Text><Text style={{ fontSize: 26, fontWeight: "800" }}>{money(report.totalMinor)}</Text><Text style={styles.muted}>Tax {money(report.taxMinor)} · {Object.keys(report.byCategory).length} categories</Text></View>

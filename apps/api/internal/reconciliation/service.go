@@ -26,7 +26,7 @@ func (s *Service) ExpectedFBO(ctx context.Context) (uint64, error) {
 	err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN e.direction='debit' THEN e.amount_minor ELSE -e.amount_minor END),0)::text
 		FROM accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id AND EXISTS(
 			SELECT 1 FROM ledger_transactions t WHERE t.id=e.transaction_id AND t.status IN ('posted','reversed'))
-		WHERE a.user_id IS NULL AND a.kind='fbo_settlement'`).Scan(&value)
+		WHERE a.user_id IS NULL AND a.kind='fbo_settlement' AND a.currency='USD'`).Scan(&value)
 	if err != nil {
 		return 0, err
 	}

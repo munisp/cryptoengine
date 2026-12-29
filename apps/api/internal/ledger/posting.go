@@ -173,7 +173,8 @@ func AccountBalanceTx(ctx context.Context, tx pgx.Tx, accountID string) (uint64,
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE
 		WHEN e.direction=a.normal_balance THEN e.amount_minor ELSE -e.amount_minor END),0)::text
 		FROM accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id AND EXISTS(
-			SELECT 1 FROM ledger_transactions t WHERE t.id=e.transaction_id AND t.status IN ('posted','reversed'))
+			SELECT 1 FROM ledger_transactions t WHERE t.id=e.transaction_id AND
+				(t.status IN ('posted','reversed') OR (t.status='pending' AND t.kind IN ('stablecoin_conversion','merchant_refund'))))
 		WHERE a.id=$1 GROUP BY a.id, a.normal_balance`, accountID).Scan(&value)
 	if err != nil {
 		return 0, err

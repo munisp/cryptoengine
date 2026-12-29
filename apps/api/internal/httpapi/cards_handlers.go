@@ -162,3 +162,12 @@ func (s *Server) refreshWalletBroadcast(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, item)
 }
+
+func (s *Server) retryWalletBroadcast(w http.ResponseWriter, r *http.Request) {
+	item, err := s.wallet.Retry(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}

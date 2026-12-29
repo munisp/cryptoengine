@@ -20,6 +20,9 @@ import (
 
 func main() {
 	cfg := platform.LoadConfig()
+	if cfg.Production() && (cfg.RampProvider == "" || cfg.RampAPIURL == "" || cfg.RampAPIToken == "") {
+		log.Fatal("RAMP_PROVIDER, RAMP_API_URL, and RAMP_API_TOKEN are required for the production workflow worker")
+	}
 	if cfg.TemporalAddress == "" {
 		log.Fatal("TEMPORAL_ADDRESS is required for the workflow worker")
 	}
@@ -36,6 +39,9 @@ func main() {
 		}
 	}
 	ledgerService := ledger.NewService(db.Pool, risk.NewClient(cfg.RiskServiceURL))
+	if cfg.RampAPIURL != "" {
+		ledgerService.SetRampRouter(adapters.NewRampRouter(adapters.NewHTTPRamp(cfg.RampProvider, cfg.RampAPIURL, cfg.RampAPIToken)))
+	}
 	bankingService := banking.NewService(db.Pool, adapters.NewBank(cfg.BankProvider, cfg.BankAPIURL, cfg.BankAPIToken))
 	complianceService := compliance.NewService(db.Pool, adapters.NewScreening(cfg.ScreeningAPIURL, cfg.ScreeningAPIToken))
 	reconciliationService := reconciliation.NewService(db.Pool, cfg.Environment == "sandbox")

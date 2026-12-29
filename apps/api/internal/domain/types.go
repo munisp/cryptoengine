@@ -72,21 +72,24 @@ type Dashboard struct {
 }
 
 type Quote struct {
-	ID                 string `json:"id"`
-	Asset              string `json:"asset"`
-	Network            string `json:"network"`
-	FundingAmountMinor string `json:"fundingAmountMinor"`
-	VendorFeeMinor     string `json:"vendorFeeMinor"`
-	PlatformFeeMinor   string `json:"platformFeeMinor"`
-	NetworkFeeMinor    string `json:"networkFeeMinor"`
-	TotalFeeMinor      string `json:"totalFeeMinor"`
-	PayoutAmountMinor  string `json:"payoutAmountMinor"`
-	PayoutAtomic       string `json:"payoutAtomic"`
-	AssetDecimals      int    `json:"assetDecimals"`
-	Status             string `json:"status"`
-	ExpiresAt          string `json:"expiresAt"`
-	Provider           string `json:"provider"`
-	ProviderMode       string `json:"providerMode"`
+	ID                     string `json:"id"`
+	Asset                  string `json:"asset"`
+	Network                string `json:"network"`
+	FundingAmountMinor     string `json:"fundingAmountMinor"`
+	VendorFeeMinor         string `json:"vendorFeeMinor"`
+	PlatformFeeMinor       string `json:"platformFeeMinor"`
+	NetworkFeeMinor        string `json:"networkFeeMinor"`
+	TotalFeeMinor          string `json:"totalFeeMinor"`
+	PayoutAmountMinor      string `json:"payoutAmountMinor"`
+	PayoutAtomic           string `json:"payoutAtomic"`
+	AssetDecimals          int    `json:"assetDecimals"`
+	Status                 string `json:"status"`
+	ExpiresAt              string `json:"expiresAt"`
+	Provider               string `json:"provider"`
+	ProviderMode           string `json:"providerMode"`
+	ProviderQuoteReference string `json:"providerQuoteReference"`
+	RoutingStrategy        string `json:"routingStrategy"`
+	CandidateCount         int    `json:"candidateCount"`
 }
 
 type Conversion struct {
@@ -97,6 +100,8 @@ type Conversion struct {
 	ProviderReference   string `json:"providerReference"`
 	SettlementReference string `json:"settlementReference"`
 	ProviderMode        string `json:"providerMode"`
+	Provider            string `json:"provider"`
+	RoutingStrategy     string `json:"routingStrategy"`
 	CreatedAt           string `json:"createdAt"`
 }
 

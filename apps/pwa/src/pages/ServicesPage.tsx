@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Bell, Building2, CreditCard, Download, Landmark, MessageCircle, ShieldCheck, UserCheck, WalletCards } from "lucide-react";
+import { ArrowRight, Bell, Building2, ChartCandlestick, CreditCard, Download, Fingerprint, Landmark, MessageCircle, ShieldCheck, UserCheck, WalletCards } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@anytime/contracts";
 import { api } from "../api";
@@ -31,7 +31,9 @@ export function ServicesPage() {
   const modules = [
     { to: "/banking", label: "Banking & transfers", detail: "ACH, wire, RTP and sponsor accounts", icon: Landmark },
     { to: "/cards", label: "Cards", detail: "Issuing, holds and spend controls", icon: CreditCard },
+    { to: "/exchange", label: "Exchange", detail: "Spot, advanced orders and institutional sandbox products", icon: ChartCandlestick },
     { to: "/wallets", label: "Wallets & vault", detail: "Public addresses and signed broadcasts", icon: WalletCards },
+    { to: "/security", label: "Account security", detail: "Passkey registration and revocation", icon: Fingerprint },
     { to: "/whatsapp", label: "WhatsApp", detail: "Channel linking and sandbox transcript", icon: MessageCircle },
   ];
   return <div className="page-stack"><PageHeader title="Services & account" description="Reach every customer module, manage notifications, verify identity, and download a portable privacy export." />

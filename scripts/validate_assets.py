@@ -35,10 +35,10 @@ for name in ("platform.yaml", "gateway.yaml", "security.yaml", "kustomization.ya
         documents = list(yaml.safe_load_all(handle))
     assert documents and all(isinstance(document, dict) for document in documents), name
 
-proto = (ROOT / "contracts/events/v1/platform.proto").read_text()
+proto = (ROOT / "contracts/events/anytime/events/v1/platform.proto").read_text()
 assert 'syntax = "proto3";' in proto
 assert "package anytime.events.v1;" in proto
-for event in ("LedgerPosted", "ConversionCompleted", "MojaloopTransferChanged", "ReconciliationBreakOpened"):
+for event in ("LedgerPosted", "ConversionCompleted", "MojaloopTransferChanged", "ReconciliationBreakOpened", "MerchantRefundChanged", "CardDisputeChanged"):
     assert f"message {event}" in proto
 
 print(f"Validated {len(openapi['paths'])} API paths, {len(compose['services'])} Compose services, realm clients, Kubernetes assets, and event schemas")

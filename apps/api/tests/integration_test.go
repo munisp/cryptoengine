@@ -20,6 +20,7 @@ import (
 	"github.com/munisp/cryptoengine/apps/api/internal/business"
 	"github.com/munisp/cryptoengine/apps/api/internal/cards"
 	"github.com/munisp/cryptoengine/apps/api/internal/compliance"
+	"github.com/munisp/cryptoengine/apps/api/internal/exchange"
 	"github.com/munisp/cryptoengine/apps/api/internal/httpapi"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledger"
 	"github.com/munisp/cryptoengine/apps/api/internal/mojaloop"
@@ -31,9 +32,12 @@ import (
 )
 
 type testSystem struct {
-	db     *platform.Database
-	server *httptest.Server
-	token  string
+	db       *platform.Database
+	server   *httptest.Server
+	token    string
+	auth     *platform.AuthService
+	ledger   *ledger.Service
+	exchange *exchange.Service
 }
 
 func newTestSystem(t *testing.T) *testSystem {
@@ -47,7 +51,8 @@ func newTestSystem(t *testing.T) *testSystem {
 		DatabaseURL: os.Getenv("TEST_DATABASE_URL"), DataDir: t.TempDir(), Environment: "sandbox",
 		AllowDemoAuth: true, JWTSecret: "integration-secret", RiskServiceURL: riskServer.URL,
 		WhatsAppVerifyToken: "verify-me", WhatsAppAppSecret: "app-secret", WhatsAppGraphVersion: "v24.0",
-		MojaloopCallbackSecret: "mojaloop-test-secret",
+		MojaloopCallbackSecret: "mojaloop-test-secret", RampWebhookSecret: "ramp-test-secret",
+		CheckoutWebhookSecret: "checkout-test-secret",
 	}
 	db, err := platform.OpenDatabase(context.Background(), cfg)
 	if err != nil {
@@ -61,6 +66,10 @@ func newTestSystem(t *testing.T) *testSystem {
 	ledgerService := ledger.NewService(db.Pool, riskClient)
 	auth := platform.NewAuthService(db.Pool, cfg.JWTSecret)
 	whatsApp := whatsapp.NewService(db.Pool, ledgerService, cfg)
+	exchangeService := exchange.NewService(db.Pool, cfg.Environment)
+	if err := exchangeService.SeedSandbox(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	handler := httpapi.NewServer(cfg, db.Pool, auth, ledgerService, whatsApp)
 	handler.SetPlatformServices(httpapi.PlatformServices{
 		Banking:        banking.NewService(db.Pool, adapters.NewBank("simulator", "", "")),
@@ -71,10 +80,11 @@ func newTestSystem(t *testing.T) *testSystem {
 		Wallet:         wallet.NewService(db.Pool, adapters.NewChain("", ""), true),
 		Reconciliation: reconciliation.NewService(db.Pool, true),
 		Mojaloop:       mojaloop.NewService(db.Pool, adapters.NewMojaloop("", "", true), cfg.MojaloopCallbackSecret),
+		Exchange:       exchangeService,
 	})
 	api := httptest.NewServer(handler.Routes())
 	t.Cleanup(api.Close)
-	system := &testSystem{db: db, server: api}
+	system := &testSystem{db: db, server: api, auth: auth, ledger: ledgerService, exchange: exchangeService}
 	_, session := system.request(t, http.MethodPost, "/v1/auth/demo", nil, "", nil)
 	system.token = session["token"].(string)
 	return system
@@ -127,6 +137,10 @@ func TestFinancialVerticalSlice(t *testing.T) {
 	if status != http.StatusCreated || quote["totalFeeMinor"] != "650" {
 		t.Fatalf("quote: %d %v", status, quote)
 	}
+	if quote["provider"] != "sandbox-ramp" || quote["providerMode"] != "simulator" ||
+		quote["routingStrategy"] != "best_total_fee" || quote["candidateCount"] != float64(2) || quote["providerQuoteReference"] == "" {
+		t.Fatalf("quote routing evidence: %v", quote)
+	}
 	input := map[string]any{
 		"quoteId": quote["id"], "destinationAddress": "0x1111111111111111111111111111111111111111",
 		"idempotencyKey": "test-" + uuid.NewString(),
@@ -134,6 +148,9 @@ func TestFinancialVerticalSlice(t *testing.T) {
 	status, conversion := system.request(t, http.MethodPost, "/v1/conversions", input, system.token, nil)
 	if status != http.StatusCreated {
 		t.Fatalf("conversion: %d %v", status, conversion)
+	}
+	if conversion["provider"] != "sandbox-ramp" || conversion["routingStrategy"] != "best_total_fee" || conversion["status"] != "completed" {
+		t.Fatalf("conversion routing evidence: %v", conversion)
 	}
 	status, replay := system.request(t, http.MethodPost, "/v1/conversions", input, system.token, nil)
 	if status != http.StatusCreated || replay["id"] != conversion["id"] {

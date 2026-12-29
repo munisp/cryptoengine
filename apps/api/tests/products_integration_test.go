@@ -315,6 +315,9 @@ func TestReconciliationSeverityAndRailFreeze(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if expected != 91_248_025 {
+		t.Fatalf("USD FBO must exclude multi-asset exchange accounts: got %d", expected)
+	}
 	cases := []struct {
 		variance uint64
 		severity string
