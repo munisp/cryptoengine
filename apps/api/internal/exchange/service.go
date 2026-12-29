@@ -219,7 +219,7 @@ func (s *Service) orderBook(ctx context.Context, query exchangeQuerier, market s
 func (s *Service) Orders(ctx context.Context, userID string) ([]domain.ExchangeOrder, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,market,side,order_type,status,quantity_atomic::text,remaining_atomic::text,
 		limit_price_ticks::text,stop_price_ticks::text,take_profit_ticks::text,time_in_force,filled_quote_minor::text,
-		client_order_id,COALESCE(parent_order_id::text,''),COALESCE(next_run_at::text,''),created_at
+		client_order_id,COALESCE(parent_order_id::text,''),COALESCE(next_run_at::text,''),participation_bps,max_slippage_bps,basis_offset_ticks::text,created_at
 		FROM exchange_orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 200`, userID)
 	if err != nil {
 		return nil, err
@@ -244,7 +244,8 @@ func scanOrder(row rowScanner, mode string) (domain.ExchangeOrder, error) {
 	var nextRun string
 	err := row.Scan(&item.ID, &item.Market, &item.Side, &item.OrderType, &item.Status, &item.QuantityAtomic,
 		&item.RemainingAtomic, &item.LimitPriceTicks, &item.StopPriceTicks, &item.TakeProfitTicks,
-		&item.TimeInForce, &item.FilledQuoteMinor, &item.ClientOrderID, &item.ParentOrderID, &nextRun, &created)
+		&item.TimeInForce, &item.FilledQuoteMinor, &item.ClientOrderID, &item.ParentOrderID, &nextRun,
+		&item.ParticipationBPS, &item.MaxSlippageBPS, &item.BasisOffsetTicks, &created)
 	item.ProviderMode = mode
 	item.CreatedAt = created.UTC().Format(time.RFC3339)
 	if nextRun != "" {
@@ -259,7 +260,7 @@ func scanOrder(row rowScanner, mode string) (domain.ExchangeOrder, error) {
 func (s *Service) orderByIDTx(ctx context.Context, tx pgx.Tx, id string) (domain.ExchangeOrder, error) {
 	return scanOrder(tx.QueryRow(ctx, `SELECT id,market,side,order_type,status,quantity_atomic::text,remaining_atomic::text,
 		limit_price_ticks::text,stop_price_ticks::text,take_profit_ticks::text,time_in_force,filled_quote_minor::text,
-		client_order_id,COALESCE(parent_order_id::text,''),COALESCE(next_run_at::text,''),created_at
+		client_order_id,COALESCE(parent_order_id::text,''),COALESCE(next_run_at::text,''),participation_bps,max_slippage_bps,basis_offset_ticks::text,created_at
 		FROM exchange_orders WHERE id=$1 FOR UPDATE`, id), s.mode)
 }
 
@@ -327,7 +328,7 @@ func (s *Service) CancelOrderByClientID(ctx context.Context, userID, clientOrder
 func (s *Service) orderByID(ctx context.Context, userID, orderID string) (domain.ExchangeOrder, error) {
 	item, err := scanOrder(s.pool.QueryRow(ctx, `SELECT id,market,side,order_type,status,quantity_atomic::text,remaining_atomic::text,
 		limit_price_ticks::text,stop_price_ticks::text,take_profit_ticks::text,time_in_force,filled_quote_minor::text,
-		client_order_id,COALESCE(parent_order_id::text,''),COALESCE(next_run_at::text,''),created_at
+		client_order_id,COALESCE(parent_order_id::text,''),COALESCE(next_run_at::text,''),participation_bps,max_slippage_bps,basis_offset_ticks::text,created_at
 		FROM exchange_orders WHERE id=$1 AND user_id=$2`, orderID, userID), s.mode)
 	if err != nil {
 		return item, domain.NewError("not_found", "Order not found")

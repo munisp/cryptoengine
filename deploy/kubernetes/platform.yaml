@@ -14,7 +14,7 @@ metadata:
   namespace: anytime
 data:
   APP_ENV: production
-  ALLOW_DEMO_AUTH: "false"
+  ALLOW_DEMO_AUTH: 'false'
   RISK_SERVICE_URL: http://risk-service:4100
   CORS_ORIGINS: https://app.example.com
   KAFKA_BROKERS: kafka.kafka.svc.cluster.local:9092
@@ -24,30 +24,65 @@ data:
   OIDC_ISSUER: https://identity.example.com/realms/anytime
   OIDC_AUDIENCE: anytime-api
   OIDC_JWKS_URL: https://identity.example.com/realms/anytime/protocol/openid-connect/certs
+  BANK_API_URL: https://bank-provider.example.com
+  CARD_API_URL: https://card-provider.example.com
+  KYC_SCREENING_API_URL: https://screening-provider.example.com
+  CHAIN_RELAY_URL: https://chain-relay.example.com
   LEDGER_BACKEND: tigerbeetle
   TIGERBEETLE_ADDRESSES: tigerbeetle.tigerbeetle.svc.cluster.local:3000
-  TIGERBEETLE_CLUSTER_ID: "0"
+  TIGERBEETLE_CLUSTER_ID: '0'
 ---
-apiVersion: v1
-kind: Secret
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
 metadata:
   name: anytime-secrets
   namespace: anytime
-type: Opaque
-stringData:
-  DATABASE_URL: postgres://REPLACE_WITH_EXTERNAL_SECRET
-  AUTH_JWT_SECRET: REPLACE_WITH_EXTERNAL_SECRET
-  BANK_API_URL: https://bank-provider.example.com
-  BANK_API_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
-  BANK_WEBHOOK_SECRET: REPLACE_WITH_EXTERNAL_SECRET
-  CARD_API_URL: https://card-provider.example.com
-  CARD_API_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
-  CARD_WEBHOOK_SECRET: REPLACE_WITH_EXTERNAL_SECRET
-  RAMP_WEBHOOK_SECRET: REPLACE_WITH_EXTERNAL_SECRET
-  KYC_SCREENING_API_URL: https://screening-provider.example.com
-  KYC_SCREENING_API_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
-  CHAIN_RELAY_URL: https://chain-relay.example.com
-  CHAIN_RELAY_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: production-secret-store
+  target:
+    name: anytime-secrets
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+  - secretKey: DATABASE_URL
+    remoteRef:
+      key: anytime/production
+      property: database_url
+  - secretKey: AUTH_JWT_SECRET
+    remoteRef:
+      key: anytime/production
+      property: auth_jwt_secret
+  - secretKey: BANK_API_TOKEN
+    remoteRef:
+      key: anytime/production
+      property: bank_api_token
+  - secretKey: BANK_WEBHOOK_SECRET
+    remoteRef:
+      key: anytime/production
+      property: bank_webhook_secret
+  - secretKey: CARD_API_TOKEN
+    remoteRef:
+      key: anytime/production
+      property: card_api_token
+  - secretKey: CARD_WEBHOOK_SECRET
+    remoteRef:
+      key: anytime/production
+      property: card_webhook_secret
+  - secretKey: RAMP_WEBHOOK_SECRET
+    remoteRef:
+      key: anytime/production
+      property: ramp_webhook_secret
+  - secretKey: KYC_SCREENING_API_TOKEN
+    remoteRef:
+      key: anytime/production
+      property: kyc_screening_api_token
+  - secretKey: CHAIN_RELAY_TOKEN
+    remoteRef:
+      key: anytime/production
+      property: chain_relay_token
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -57,48 +92,73 @@ metadata:
 spec:
   replicas: 3
   selector:
-    matchLabels: { app: api }
+    matchLabels:
+      app: api
   template:
     metadata:
-      labels: { app: api }
+      labels:
+        app: api
       annotations:
-        prometheus.io/scrape: "true"
+        prometheus.io/scrape: 'true'
         prometheus.io/path: /metrics
-        prometheus.io/port: "4000"
+        prometheus.io/port: '4000'
     spec:
       automountServiceAccountToken: false
       containers:
-        - name: api
-          image: ghcr.io/munisp/anytime-api:1.1.0
-          imagePullPolicy: IfNotPresent
-          envFrom:
-            - configMapRef: { name: anytime-runtime }
-            - secretRef: { name: anytime-secrets }
-          ports:
-            - { name: http, containerPort: 4000 }
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            runAsUser: 10001
-            capabilities: { drop: ["ALL"] }
-            seccompProfile: { type: RuntimeDefault }
-          resources:
-            requests: { cpu: 250m, memory: 256Mi }
-            limits: { cpu: "2", memory: 1Gi }
-          readinessProbe:
-            httpGet: { path: /ready, port: http }
-            initialDelaySeconds: 5
-            periodSeconds: 10
-          livenessProbe:
-            httpGet: { path: /health, port: http }
-            initialDelaySeconds: 15
-            periodSeconds: 20
-          volumeMounts:
-            - { name: tmp, mountPath: /tmp }
-      volumes:
+      - name: api
+        image: ghcr.io/munisp/anytime-api:1.1.0
+        imagePullPolicy: IfNotPresent
+        envFrom:
+        - configMapRef:
+            name: anytime-runtime
+        - secretRef:
+            name: anytime-secrets
+        ports:
+        - name: http
+          containerPort: 4000
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 10001
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 250m
+            memory: 256Mi
+          limits:
+            cpu: '2'
+            memory: 1Gi
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        volumeMounts:
         - name: tmp
-          emptyDir: {}
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app: api
+      terminationGracePeriodSeconds: 30
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -108,34 +168,55 @@ metadata:
 spec:
   replicas: 2
   selector:
-    matchLabels: { app: api-worker }
+    matchLabels:
+      app: api-worker
   template:
     metadata:
-      labels: { app: api-worker }
+      labels:
+        app: api-worker
     spec:
       automountServiceAccountToken: false
       containers:
-        - name: worker
-          image: ghcr.io/munisp/anytime-api:1.1.0
-          command: ["/usr/local/bin/anytime-worker"]
-          envFrom:
-            - configMapRef: { name: anytime-runtime }
-            - secretRef: { name: anytime-secrets }
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            runAsUser: 10001
-            capabilities: { drop: ["ALL"] }
-            seccompProfile: { type: RuntimeDefault }
-          resources:
-            requests: { cpu: 200m, memory: 256Mi }
-            limits: { cpu: "2", memory: 1Gi }
-          volumeMounts:
-            - { name: tmp, mountPath: /tmp }
-      volumes:
+      - name: worker
+        image: ghcr.io/munisp/anytime-api:1.1.0
+        command:
+        - /usr/local/bin/anytime-worker
+        envFrom:
+        - configMapRef:
+            name: anytime-runtime
+        - secretRef:
+            name: anytime-secrets
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 10001
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: '2'
+            memory: 1Gi
+        volumeMounts:
         - name: tmp
-          emptyDir: {}
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app: api-worker
+      terminationGracePeriodSeconds: 30
 ---
 apiVersion: v1
 kind: Service
@@ -143,9 +224,12 @@ metadata:
   name: api
   namespace: anytime
 spec:
-  selector: { app: api }
+  selector:
+    app: api
   ports:
-    - { name: http, port: 4000, targetPort: http }
+  - name: http
+    port: 4000
+    targetPort: http
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -155,31 +239,53 @@ metadata:
 spec:
   replicas: 3
   selector:
-    matchLabels: { app: risk-service }
+    matchLabels:
+      app: risk-service
   template:
     metadata:
-      labels: { app: risk-service }
+      labels:
+        app: risk-service
     spec:
       automountServiceAccountToken: false
       containers:
-        - name: risk
-          image: ghcr.io/munisp/anytime-risk:1.1.0
-          ports:
-            - { name: http, containerPort: 4100 }
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            runAsUser: 10002
-            capabilities: { drop: ["ALL"] }
-            seccompProfile: { type: RuntimeDefault }
-          resources:
-            requests: { cpu: 100m, memory: 128Mi }
-            limits: { cpu: "1", memory: 512Mi }
-          readinessProbe:
-            httpGet: { path: /health, port: http }
-          livenessProbe:
-            httpGet: { path: /health, port: http }
+      - name: risk
+        image: ghcr.io/munisp/anytime-risk:1.1.0
+        ports:
+        - name: http
+          containerPort: 4100
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 10002
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: '1'
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app: risk-service
+      terminationGracePeriodSeconds: 30
 ---
 apiVersion: v1
 kind: Service
@@ -187,9 +293,12 @@ metadata:
   name: risk-service
   namespace: anytime
 spec:
-  selector: { app: risk-service }
+  selector:
+    app: risk-service
   ports:
-    - { name: http, port: 4100, targetPort: http }
+  - name: http
+    port: 4100
+    targetPort: http
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -199,27 +308,47 @@ metadata:
 spec:
   replicas: 2
   selector:
-    matchLabels: { app: pwa }
+    matchLabels:
+      app: pwa
   template:
     metadata:
-      labels: { app: pwa }
+      labels:
+        app: pwa
     spec:
       automountServiceAccountToken: false
       containers:
-        - name: pwa
-          image: ghcr.io/munisp/anytime-pwa:1.1.0
-          ports:
-            - { name: http, containerPort: 8080 }
-          securityContext:
-            allowPrivilegeEscalation: false
-            runAsNonRoot: true
-            capabilities: { drop: ["ALL"] }
-            seccompProfile: { type: RuntimeDefault }
-          resources:
-            requests: { cpu: 50m, memory: 64Mi }
-            limits: { cpu: 500m, memory: 256Mi }
-          readinessProbe:
-            httpGet: { path: /, port: http }
+      - name: pwa
+        image: ghcr.io/munisp/anytime-pwa:1.1.0
+        ports:
+        - name: http
+          containerPort: 8080
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app: pwa
+      terminationGracePeriodSeconds: 30
 ---
 apiVersion: v1
 kind: Service
@@ -227,9 +356,12 @@ metadata:
   name: pwa
   namespace: anytime
 spec:
-  selector: { app: pwa }
+  selector:
+    app: pwa
   ports:
-    - { name: http, port: 80, targetPort: http }
+  - name: http
+    port: 80
+    targetPort: http
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -239,7 +371,8 @@ metadata:
 spec:
   minAvailable: 2
   selector:
-    matchLabels: { app: api }
+    matchLabels:
+      app: api
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -254,7 +387,9 @@ spec:
   minReplicas: 3
   maxReplicas: 12
   metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target: { type: Utilization, averageUtilization: 70 }
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70

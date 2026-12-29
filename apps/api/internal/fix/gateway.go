@@ -58,6 +58,7 @@ type fixSession struct {
 	outbound      int64
 	heartbeat     time.Duration
 	authenticated bool
+	version       string
 	writeMu       sync.Mutex
 	done          chan struct{}
 }
@@ -76,6 +77,10 @@ func (s *fixSession) serve(ctx context.Context) {
 			return
 		}
 		s.clientComp = message.Fields["49"]
+		if s.version != "" && message.Version != s.version {
+			_ = s.send("5", Field{Tag: "58", Value: "BeginString changed during the session"})
+			return
+		}
 		if message.Fields["56"] != targetCompID {
 			_ = s.send("3", Field{Tag: "45", Value: message.Fields["34"]}, Field{Tag: "58", Value: "Invalid TargetCompID"})
 			return
@@ -118,6 +123,13 @@ func (s *fixSession) handle(ctx context.Context, message Message) bool {
 		if s.authenticated {
 			return true
 		}
+		// Select the session envelope before validating Logon so rejects also use
+		// the transport version requested by the counterparty.
+		s.version = message.Version
+		if message.Version == "FIX.5.0SP2" && message.Fields["1137"] != "9" {
+			_ = s.send("5", Field{Tag: "58", Value: "FIX 5.0 SP2 requires DefaultApplVerID=9"})
+			return true
+		}
 		user, err := s.gateway.auth.UserFromAuthorization(ctx, "Bearer "+message.Fields["554"])
 		if err != nil || message.Fields["553"] == "" || user.ID != message.Fields["553"] {
 			_ = s.send("5", Field{Tag: "58", Value: "Authentication failed"})
@@ -132,7 +144,11 @@ func (s *fixSession) handle(ctx context.Context, message Message) bool {
 		s.user = user
 		s.authenticated = true
 		go s.heartbeatLoop(ctx)
-		_ = s.send("A", Field{Tag: "98", Value: "0"}, Field{Tag: "108", Value: strconv.Itoa(heartbeat)}, Field{Tag: "141", Value: "Y"})
+		logonFields := []Field{{Tag: "98", Value: "0"}, {Tag: "108", Value: strconv.Itoa(heartbeat)}, {Tag: "141", Value: "Y"}}
+		if message.Version == "FIX.5.0SP2" {
+			logonFields = append(logonFields, Field{Tag: "1137", Value: "9"})
+		}
+		_ = s.send("A", logonFields...)
 	case "0":
 		return false
 	case "1":
@@ -143,6 +159,8 @@ func (s *fixSession) handle(ctx context.Context, message Message) bool {
 		s.cancelOrder(ctx, message)
 	case "H":
 		s.orderStatus(ctx, message)
+	case "V":
+		s.marketData(ctx, message)
 	case "5":
 		_ = s.send("5")
 		return true
@@ -192,6 +210,38 @@ func (s *fixSession) orderStatus(ctx context.Context, message Message) {
 		return
 	}
 	s.executionReport(order, message.Fields["11"], original)
+}
+
+func (s *fixSession) marketData(ctx context.Context, message Message) {
+	requestID := message.Fields["262"]
+	if requestID == "" || message.Fields["55"] == "" || message.Fields["263"] != "0" {
+		_ = s.send("Y", Field{Tag: "262", Value: requestID}, Field{Tag: "281", Value: "0"},
+			Field{Tag: "58", Value: "MDReqID, Symbol, and snapshot SubscriptionRequestType=0 are required"})
+		return
+	}
+	snapshot, err := s.gateway.exchange.StreamSnapshot(ctx, message.Fields["55"])
+	if err != nil {
+		_ = s.send("Y", Field{Tag: "262", Value: requestID}, Field{Tag: "281", Value: "0"}, Field{Tag: "58", Value: publicError(err)})
+		return
+	}
+	entries := []struct {
+		kind   string
+		levels []domain.OrderBookLevel
+	}{{"0", snapshot.Book.Bids}, {"1", snapshot.Book.Asks}}
+	count := len(snapshot.Book.Bids) + len(snapshot.Book.Asks)
+	fields := []Field{{Tag: "262", Value: requestID}, {Tag: "55", Value: snapshot.MarketID},
+		{Tag: "268", Value: strconv.Itoa(count)}, {Tag: "9001", Value: strconv.FormatInt(snapshot.Sequence, 10)}}
+	position := 1
+	for _, group := range entries {
+		for _, level := range group.levels {
+			price, _ := strconv.ParseUint(level.PriceTicks, 10, 64)
+			quantity, _ := strconv.ParseUint(level.QuantityAtomic, 10, 64)
+			fields = append(fields, Field{Tag: "269", Value: group.kind}, Field{Tag: "270", Value: formatDecimal(price)},
+				Field{Tag: "271", Value: formatDecimal(quantity)}, Field{Tag: "290", Value: strconv.Itoa(position)})
+			position++
+		}
+	}
+	_ = s.send("W", fields...)
 }
 
 func orderInput(fields map[string]string) (domain.OrderRequest, error) {
@@ -336,7 +386,11 @@ func (s *fixSession) send(messageType string, fields ...Field) error {
 		{Tag: "49", Value: targetCompID}, {Tag: "56", Value: s.clientComp}, {Tag: "52", Value: timestamp(time.Now())}}
 	body = append(body, fields...)
 	_ = s.connection.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if _, err := io.WriteString(s.connection, Encode(body)); err != nil {
+	version := s.version
+	if version == "" {
+		version = "FIX.4.4"
+	}
+	if _, err := io.WriteString(s.connection, EncodeVersion(version, body)); err != nil {
 		return err
 	}
 	s.outbound++

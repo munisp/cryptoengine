@@ -17,6 +17,7 @@ import { PublicInvoicePage } from "./pages/PublicInvoicePage";
 import { SecurityPage } from "./pages/SecurityPage";
 const WalletsPage = lazy(() => import("./pages/WalletsPage").then((module) => ({ default: module.WalletsPage })));
 const ExchangePage = lazy(() => import("./pages/ExchangePage").then((module) => ({ default: module.ExchangePage })));
+const InstitutionalPage = lazy(() => import("./pages/InstitutionalPage").then((module) => ({ default: module.InstitutionalPage })));
 
 export default function App() {
   const { token, loading } = useAuth();
@@ -32,6 +33,7 @@ export default function App() {
       <Route path="activity" element={<ActivityPage />} />
       <Route path="wallets" element={<WalletsPage />} />
       <Route path="exchange" element={<ExchangePage />} />
+      <Route path="institutional" element={<InstitutionalPage />} />
       <Route path="whatsapp" element={<WhatsAppPage />} />
       <Route path="operations" element={<OperationsPage />} />
       <Route path="services" element={<ServicesPage />} />

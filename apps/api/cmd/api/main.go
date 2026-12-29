@@ -173,7 +173,7 @@ func run() error {
 			}
 		}()
 		defer listener.Close()
-		log.Printf("FIX 4.4 listening on %s (%s)", listener.Addr(), cfg.Environment)
+		log.Printf("FIX 4.4/5.0 SP2 listening on %s (%s)", listener.Addr(), cfg.Environment)
 	}
 	var workflowClient *workflows.Client
 	if cfg.TemporalAddress != "" {
@@ -261,6 +261,18 @@ func run() error {
 				if err := exchangeService.MarkRisk(ctx); err != nil {
 					log.Printf("exchange risk marking: %v", err)
 				}
+			}
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				walletService.ReconcileAll(ctx)
 			}
 		}
 	}()

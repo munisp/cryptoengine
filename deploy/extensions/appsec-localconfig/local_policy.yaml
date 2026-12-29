@@ -1,0 +1,63 @@
+policies:
+  default:
+    triggers:
+      - appsec-default-log-trigger
+    mode: detect-learn
+    practices:
+      - anytime-web-practice
+    custom-response: anytime-web-user-response
+    specific-rules: []
+
+practices:
+  - name: anytime-web-practice
+    web-attacks:
+      max-body-size-kb: 10240
+      max-header-size-bytes: 65536
+      max-object-depth: 40
+      max-url-size-bytes: 8192
+      minimum-confidence: high
+      override-mode: detect-learn
+      protections:
+        csrf-protection: detect-learn
+        error-disclosure: detect-learn
+        non-valid-http-methods: true
+        open-redirect: detect-learn
+      anti-bot:
+        injected-URIs: []
+        validated-URIs: []
+        override-mode: inactive
+      snort-signatures:
+        configmap: []
+        override-mode: inactive
+      openapi-schema-validation:
+        configmap: []
+        override-mode: inactive
+
+log-triggers:
+  - name: appsec-default-log-trigger
+    access-control-logging:
+      allow-events: false
+      drop-events: true
+    additional-suspicious-events-logging:
+      enabled: true
+      minimum-severity: high
+      response-body: false
+      response-code: true
+    appsec-logging:
+      all-web-requests: false
+      detect-events: true
+      prevent-events: true
+      extended-logging:
+        http-headers: false
+        request-body: false
+        url-path: true
+        url-query: true
+      log-destination:
+        cloud: false
+        stdout:
+          format: json
+
+custom-responses:
+  - name: anytime-web-user-response
+    mode: response-code-only
+    http-response-code: 403

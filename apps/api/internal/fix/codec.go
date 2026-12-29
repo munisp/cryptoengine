@@ -14,13 +14,16 @@ type Field struct {
 }
 
 type Message struct {
-	Fields map[string]string
-	Raw    string
+	Fields  map[string]string
+	Raw     string
+	Version string
 }
 
-func Encode(fields []Field) string {
+func Encode(fields []Field) string { return EncodeVersion("FIX.4.4", fields) }
+
+func EncodeVersion(version string, fields []Field) string {
 	body := encodeFields(fields)
-	head := "8=FIX.4.4" + soh + "9=" + strconv.Itoa(len(body)) + soh
+	head := "8=" + version + soh + "9=" + strconv.Itoa(len(body)) + soh
 	withoutChecksum := head + body
 	sum := 0
 	for _, value := range []byte(withoutChecksum) {
@@ -41,8 +44,18 @@ func encodeFields(fields []Field) string {
 }
 
 func Parse(raw string) (Message, error) {
-	if len(raw) < 32 || !strings.HasPrefix(raw, "8=FIX.4.4"+soh) || !strings.HasSuffix(raw, soh) {
+	if len(raw) < 32 || !strings.HasSuffix(raw, soh) {
 		return Message{}, fmt.Errorf("invalid FIX envelope")
+	}
+	version := ""
+	for _, candidate := range []string{"FIX.4.4", "FIX.5.0SP2"} {
+		if strings.HasPrefix(raw, "8="+candidate+soh) {
+			version = candidate
+			break
+		}
+	}
+	if version == "" {
+		return Message{}, fmt.Errorf("unsupported FIX BeginString")
 	}
 	firstEnd := strings.Index(raw, soh)
 	secondRelative := strings.Index(raw[firstEnd+1:], soh)
@@ -85,5 +98,5 @@ func Parse(raw string) (Message, error) {
 	if fields["35"] == "" {
 		return Message{}, fmt.Errorf("missing FIX message type")
 	}
-	return Message{Fields: fields, Raw: raw}, nil
+	return Message{Fields: fields, Raw: raw, Version: version}, nil
 }

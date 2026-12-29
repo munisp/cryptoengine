@@ -1,0 +1,4 @@
+pyarrow>=18,<24
+deltalake>=0.25,<2
+datafusion>=43,<51
+pytest>=8,<10

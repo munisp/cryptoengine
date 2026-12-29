@@ -163,6 +163,24 @@ func (s *Server) refreshWalletBroadcast(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, item)
 }
 
+func (s *Server) reconcileWalletBroadcasts(w http.ResponseWriter, r *http.Request) {
+	summary, err := s.wallet.Reconcile(r.Context(), currentUser(r).ID, 100)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (s *Server) walletBroadcastEvents(w http.ResponseWriter, r *http.Request) {
+	items, err := s.wallet.Events(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (s *Server) retryWalletBroadcast(w http.ResponseWriter, r *http.Request) {
 	item, err := s.wallet.Retry(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"))
 	if err != nil {

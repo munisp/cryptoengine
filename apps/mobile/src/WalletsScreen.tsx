@@ -3,7 +3,7 @@ import { Alert, Pressable, Switch, Text, TextInput, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import { parseUnits } from "ethers";
-import type { Wallet, WalletBroadcast } from "@anytime/contracts";
+import type { Wallet, WalletBroadcast, WalletBroadcastEvent } from "@anytime/contracts";
 import { createRecoveryPhrase, isRecoveryPhraseValid, signEvmTransaction, signSolanaTransaction, signTronTransaction, signUtxoTransaction, signXrpTransaction, vaultAddresses, type VaultAddresses } from "@anytime/wallet";
 import { api } from "./api";
 import { useAuth } from "./auth";
@@ -20,6 +20,7 @@ export function WalletsScreen() {
   const { token } = useAuth();
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [broadcasts, setBroadcasts] = useState<WalletBroadcast[]>([]);
+  const [events, setEvents] = useState<Record<string, WalletBroadcastEvent[]>>({});
   const [phrase, setPhrase] = useState("");
   const [phraseInput, setPhraseInput] = useState("");
   const [addresses, setAddresses] = useState<VaultAddresses | null>(null);
@@ -136,8 +137,35 @@ export function WalletsScreen() {
   const broadcast = async () => {
     if (!token || !relayWallet || !signedPayload) { setError("Select a registered public address and sign a transaction first"); return; }
     setBusy(true); setError("");
-    try { const result = await api.broadcastSigned(token, { walletId: relayWallet.id, signedPayload }); setSignedPayload(""); setNotice(`Signed payload ${result.status}; no private key or recovery phrase was transmitted.`); await load(); }
+    try {
+      const ethereum = network === "ethereum";
+      const resourceBudget = ethereum ? { chainId, gasLimit, maxFeePerGasGwei: maxFee, maxPriorityFeePerGasGwei: priorityFee } : { network };
+      const networkFeeAtomic = ethereum ? (parseUnits(maxFee, "gwei") * BigInt(gasLimit)).toString() : "0";
+      const result = await api.broadcastSigned(token, { walletId: relayWallet.id, signedPayload, networkFeeAtomic, nonce: ethereum ? nonce : "0", resourceBudget });
+      setSignedPayload(""); setNotice(`Signed payload ${result.status}; no private key or recovery phrase was transmitted.`); await load();
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Broadcast failed"); }
+    finally { setBusy(false); }
+  };
+
+  const updateBroadcast = async (action: () => Promise<unknown>, message: string) => {
+    if (!token) return;
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); setNotice(message); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Wallet lifecycle update failed"); }
+    finally { setBusy(false); }
+  };
+  const toggleEvents = async (id: string) => {
+    if (events[id]) { setEvents((current) => { const next = { ...current }; delete next[id]; return next; }); return; }
+    if (!token) return;
+    try { const result = await api.broadcastEvents(token, id); setEvents((current) => ({ ...current, [id]: result.items })); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load immutable lifecycle events"); }
+  };
+  const reconcile = async () => {
+    if (!token) return;
+    setBusy(true); setError("");
+    try { const summary = await api.reconcileBroadcasts(token); setNotice(`Reconciled ${summary.examined}: ${summary.updated} updated, ${summary.failed} failed.`); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Reconciliation failed"); }
     finally { setBusy(false); }
   };
 
@@ -188,7 +216,8 @@ export function WalletsScreen() {
     </View>
     <Text style={styles.sectionTitle}>Public address book</Text>
     {!wallets ? <Loading /> : wallets.length === 0 ? <Text style={styles.muted}>No public addresses registered.</Text> : wallets.map((wallet) => <View key={wallet.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{wallet.label}</Text><Text style={styles.muted}>{wallet.asset} · {wallet.network} · watch-only</Text><Text selectable style={styles.code}>{wallet.address}</Text></View>)}
-    <Text style={styles.sectionTitle}>Signed relay history</Text>
-    {broadcasts.length === 0 ? <Text style={styles.muted}>No signed broadcasts yet.</Text> : broadcasts.map((item) => <View key={item.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{item.transactionHash || "Awaiting relay"}</Text><Text style={styles.muted}>{item.status} · {item.confirmations} confirmations</Text><Text style={styles.code}>{item.providerReference}</Text>{item.failureReason && <Message>{item.failureReason}</Message>}<View style={[styles.row, { justifyContent: "flex-start", marginTop: 12 }]}><Button title="Refresh confirmation" secondary disabled={busy} onPress={() => { if (!token) return; setBusy(true); void api.refreshBroadcast(token, item.id).then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "Refresh failed")).finally(() => setBusy(false)); }} />{["failed", "dropped", "reorged"].includes(item.status) && <Button title="Rebroadcast" secondary disabled={busy} onPress={() => { if (!token) return; setBusy(true); void api.retryBroadcast(token, item.id).then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "Rebroadcast failed")).finally(() => setBusy(false)); }} />}</View></View>)}
+    <Text style={styles.sectionTitle}>Signed relay history and finality</Text>
+    <View style={styles.panel}><Button title="Reconcile all broadcasts" secondary disabled={busy} onPress={() => void reconcile()} /></View>
+    {broadcasts.length === 0 ? <Text style={styles.muted}>No signed broadcasts yet.</Text> : broadcasts.map((item) => <View key={item.id} style={styles.panel}><Text style={{ fontWeight: "800" }}>{item.transactionHash || "Awaiting relay"}</Text><Text style={styles.muted}>{item.status} · {item.confirmations} / {item.requiredConfirmations} confirmations</Text><Text style={styles.muted}>Nonce {item.nonce} · fee {item.networkFeeAtomic} atomic · version {item.version}</Text>{item.replacementHash && <Text selectable style={styles.code}>Replacement {item.replacementHash}</Text>}{item.providerObservedAt && <Text style={styles.muted}>Observed {new Date(item.providerObservedAt).toLocaleString()}</Text>}<Text style={styles.code}>{item.providerReference}</Text>{item.failureReason && <Message>{item.failureReason}</Message>}<View style={[styles.row, { justifyContent: "flex-start", marginTop: 12 }]}><Button title="Refresh confirmation" secondary disabled={busy} onPress={() => token && void updateBroadcast(() => api.refreshBroadcast(token, item.id), "Provider observation refreshed.")} /><Button title={events[item.id] ? "Hide events" : "Immutable events"} secondary onPress={() => void toggleEvents(item.id)} />{["failed", "dropped", "reorged"].includes(item.status) && <Button title="Rebroadcast" secondary disabled={busy} onPress={() => token && void updateBroadcast(() => api.retryBroadcast(token, item.id), "Signed payload queued for rebroadcast.")} />}</View>{events[item.id]?.map((event) => <View key={event.id} style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line }}><Text style={{ fontWeight: "700" }}>#{event.id} · {event.fromStatus || "created"} → {event.toStatus}</Text><Text style={styles.muted}>{event.confirmations} confirmations · {new Date(event.createdAt).toLocaleString()}</Text>{Object.keys(event.detail ?? {}).length > 0 && <Text selectable style={styles.code}>{JSON.stringify(event.detail)}</Text>}</View>)}</View>)}
   </Screen>;
 }

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { Download, Eye, KeyRound, Lock, Plus, ShieldCheck, Unlock } from "lucide-react";
 import type { VaultAddresses } from "@anytime/wallet";
 import { createRecoveryPhrase, isRecoveryPhraseValid, signEvmTransaction, signSolanaTransaction, signTronTransaction, signUtxoTransaction, signXrpTransaction, vaultAddresses } from "@anytime/wallet";
 import { parseUnits } from "ethers";
-import type { Wallet, WalletBroadcast } from "@anytime/contracts";
+import type { Wallet, WalletBroadcast, WalletBroadcastEvent } from "@anytime/contracts";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { EmptyState, InlineMessage, Loading, PageHeader, StatusPill, dateTime } from "../components/UI";
@@ -12,6 +12,7 @@ export function WalletsPage() {
   const { token } = useAuth();
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [broadcasts, setBroadcasts] = useState<WalletBroadcast[]>([]);
+  const [events, setEvents] = useState<Record<string, WalletBroadcastEvent[]>>({});
   const [phrase, setPhrase] = useState("");
   const [phraseInput, setPhraseInput] = useState("");
   const [addresses, setAddresses] = useState<VaultAddresses | null>(null);
@@ -70,10 +71,31 @@ export function WalletsPage() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Local signing failed"); } finally { setBusy(false); }
   };
 
+  const networkWallets = (wallets ?? []).filter((wallet) => wallet.network === network);
+  const relayWallet = networkWallets.find((wallet) => wallet.id === selectedWallet) ?? networkWallets[0];
   const broadcast = async () => {
-    if (!token || !selectedWallet || !signedPayload) return;
+    if (!token || !relayWallet || !signedPayload) { setError("Register and select a public address for the signing network"); return; }
     setBusy(true); setError("");
-    try { const result = await api.broadcastSigned(token, { walletId: selectedWallet, signedPayload }); setNotice(`Signed payload ${result.status}; no private key or recovery phrase was transmitted.`); setSignedPayload(""); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Broadcast failed"); } finally { setBusy(false); }
+    try {
+      const ethereum = network === "ethereum";
+      const resourceBudget = ethereum ? { chainId: transaction.chainId, gasLimit: transaction.gasLimit, maxFeePerGasGwei: transaction.maxFee, maxPriorityFeePerGasGwei: transaction.priorityFee } : { network };
+      const networkFeeAtomic = ethereum ? (parseUnits(transaction.maxFee, "gwei") * BigInt(transaction.gasLimit)).toString() : "0";
+      const result = await api.broadcastSigned(token, { walletId: relayWallet.id, signedPayload, networkFeeAtomic, nonce: ethereum ? transaction.nonce : "0", resourceBudget });
+      setNotice(`Signed payload ${result.status}; no private key or recovery phrase was transmitted.`); setSignedPayload(""); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Broadcast failed"); } finally { setBusy(false); }
+  };
+
+  const updateBroadcast = async (action: () => Promise<unknown>, message: string) => {
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); if (message) setNotice(message); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Wallet lifecycle update failed"); }
+    finally { setBusy(false); }
+  };
+  const toggleEvents = async (id: string) => {
+    if (events[id]) { setEvents((current) => { const next = { ...current }; delete next[id]; return next; }); return; }
+    if (!token) return;
+    try { const result = await api.broadcastEvents(token, id); setEvents((current) => ({ ...current, [id]: result.items })); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load immutable lifecycle events"); }
   };
 
   const registerAddress = async (event: React.FormEvent) => {
@@ -87,7 +109,6 @@ export function WalletsPage() {
   };
 
   if (!wallets) return <Loading label="Loading wallet vault" />;
-  const networkWallets = wallets.filter((wallet) => wallet.network === network);
   return <div className="page-stack">
     <PageHeader title="Wallet vault & addresses" description="Generate or import BIP-39 keys locally, sign transactions on this device, and submit only signed payloads. Watch-only addresses remain available separately." action={phrase ? <button className="button secondary" onClick={lock}><Lock size={17} />Lock vault</button> : <button className="button primary" onClick={generate}><KeyRound size={17} />Generate recovery phrase</button>} />
     <div className="risk-note"><ShieldCheck size={20} /><span>Never share the recovery phrase. The backend never receives it or a private key. Browser vault state is memory-only and disappears when this tab is closed or locked.</span></div>
@@ -98,7 +119,7 @@ export function WalletsPage() {
     <div className="section-heading section-spaced"><div><p className="section-label">PUBLIC ADDRESS BOOK</p><h2>Watch-only addresses</h2></div><button className="button secondary" onClick={() => setShowWatchForm(!showWatchForm)}><Plus size={17} />Add address</button></div>
     {showWatchForm && <form className="panel-form" onSubmit={registerAddress}><div className="field-grid"><label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} required /></label><label>Network<select value={watchNetwork} onChange={(event) => setWatchNetwork(event.target.value)}><option value="bitcoin">Bitcoin</option><option value="ethereum">Ethereum</option><option value="solana">Solana</option><option value="litecoin">Litecoin</option><option value="xrp">XRP Ledger</option><option value="tron">TRON</option></select></label></div><label>Public address<input value={watchAddress} onChange={(event) => setWatchAddress(event.target.value)} required /></label><button className="button primary" disabled={busy}>Validate and register</button></form>}
     {wallets.length === 0 ? <EmptyState title="No public addresses" detail="Register a derived or external public address. No secret material is required." /> : <div className="wallet-list">{wallets.map((wallet) => <article className="wallet-row" key={wallet.id}><div className="wallet-icon"><Eye size={20} /></div><div><h3>{wallet.label}</h3><p>{wallet.asset} · {wallet.network}</p><code>{wallet.address}</code></div><div className="wallet-meta"><StatusPill status="watch only" /><span>{wallet.balanceAtomic} base units</span></div></article>)}</div>}
-    <div className="section-heading section-spaced"><div><p className="section-label">RELAY HISTORY</p><h2>Signed broadcasts</h2></div></div>{broadcasts.length > 0 && <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Transaction</th><th>Status</th><th>Confirmations</th><th>Action</th></tr></thead><tbody>{broadcasts.map((item) => <tr key={item.id}><td><strong>{item.transactionHash || "Awaiting relay"}</strong><small>{dateTime(item.createdAt)} · {item.providerReference}</small></td><td><StatusPill status={item.status} /></td><td>{item.confirmations}</td><td><button className="table-action" onClick={() => { if (token) void api.refreshBroadcast(token, item.id).then(load); }}>Refresh</button>{["failed", "dropped", "reorged"].includes(item.status) && <button className="table-action" onClick={() => { if (token) void api.retryBroadcast(token, item.id).then(load); }}>Rebroadcast</button>}</td></tr>)}</tbody></table></div>}
+    <div className="section-heading section-spaced"><div><p className="section-label">RELAY HISTORY</p><h2>Signed broadcasts and finality</h2></div><button className="button secondary" disabled={busy || !token} onClick={() => token && void updateBroadcast(() => api.reconcileBroadcasts(token).then((summary) => setNotice(`Reconciled ${summary.examined} broadcasts: ${summary.updated} updated, ${summary.failed} failed.`)), "")}>Reconcile all</button></div>{broadcasts.length > 0 && <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Transaction</th><th>Status</th><th>Finality</th><th>Actions</th></tr></thead><tbody>{broadcasts.map((item) => <Fragment key={item.id}><tr><td><strong>{item.transactionHash || "Awaiting relay"}</strong><small>{dateTime(item.createdAt)} · {item.providerReference}</small><small>Nonce {item.nonce} · fee {item.networkFeeAtomic} atomic · version {item.version}</small>{item.replacementHash && <small>Replacement {item.replacementHash}</small>}</td><td><StatusPill status={item.status} />{item.providerObservedAt && <small>Observed {dateTime(item.providerObservedAt)}</small>}</td><td>{item.confirmations} / {item.requiredConfirmations}<small>{item.confirmations >= item.requiredConfirmations && item.status === "confirmed" ? "Finality threshold reached" : "Awaiting finality"}</small></td><td><div className="table-actions"><button className="table-action" disabled={busy} onClick={() => token && void updateBroadcast(() => api.refreshBroadcast(token, item.id), "Provider observation refreshed.")}>Refresh</button><button className="table-action" aria-expanded={Boolean(events[item.id])} onClick={() => void toggleEvents(item.id)}>{events[item.id] ? "Hide events" : "Events"}</button>{["failed", "dropped", "reorged"].includes(item.status) && <button className="table-action" disabled={busy} onClick={() => token && void updateBroadcast(() => api.retryBroadcast(token, item.id), "Signed payload queued for rebroadcast.")}>Rebroadcast</button>}</div></td></tr>{events[item.id] && <tr><td colSpan={4}><strong>Immutable provider observations</strong>{events[item.id]?.length === 0 ? <small>No lifecycle events recorded.</small> : events[item.id]?.map((event) => <small key={event.id}>#{event.id} · {event.fromStatus || "created"} → {event.toStatus} · {event.confirmations} confirmations · {dateTime(event.createdAt)}{Object.keys(event.detail ?? {}).length ? ` · ${JSON.stringify(event.detail)}` : ""}</small>)}</td></tr>}</Fragment>)}</tbody></table></div>}
     {error && <InlineMessage tone="error">{error}</InlineMessage>}{notice && <InlineMessage tone="success">{notice}</InlineMessage>}
   </div>;
 }

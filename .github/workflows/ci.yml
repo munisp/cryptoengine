@@ -10,6 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/api/go.mod
@@ -22,10 +25,27 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: python3 -m pip install -r apps/risk-service/requirements.txt -r scripts/requirements.txt
+      - run: python3 -m pip install -r apps/risk-service/requirements.txt -r apps/analytics-service/requirements.txt -r scripts/requirements.txt
       - run: npm ci
       - run: python3 scripts/validate_assets.py
+      - run: python3 -m py_compile scripts/resilience_test.py apps/analytics-service/src/*.py
+      - run: bash -n scripts/backup_postgres.sh scripts/restore_drill.sh deploy/extensions/prepare-wazuh.sh
       - run: docker compose config --quiet
+      - name: Validate optional extension topology
+        run: |
+          mkdir -p deploy/extensions/wazuh/config/credentials
+          printf 'INDEXER_PASSWORD=validation-only\n' > deploy/extensions/wazuh/config/credentials/indexer.env
+          printf 'API_PASSWORD=validation-only\n' > deploy/extensions/wazuh/config/credentials/manager.env
+          printf 'DASHBOARD_PASSWORD=validation-only\n' > deploy/extensions/wazuh/config/credentials/dashboard.env
+          export VALKEY_PASSWORD=validation-only OPENSEARCH_ADMIN_PASSWORD=validation-only
+          export S3_ACCESS_KEY=validation-only S3_SECRET_KEY=validation-only
+          export RABBITMQ_USER=validation-only RABBITMQ_PASSWORD=validation-only
+          export OPENCTI_ADMIN_EMAIL=validation@example.invalid OPENCTI_ADMIN_PASSWORD=validation-only
+          export OPENCTI_ADMIN_TOKEN=00000000-0000-4000-8000-000000000099
+          export OPENCTI_HEALTH_KEY=validation-only
+          export OPENCTI_ENCRYPTION_KEY="$(printf 'validation-only-validation-only' | base64)"
+          docker compose -f deploy/extensions/compose.yaml config --quiet
+      - run: cd apps/api && go vet ./...
       - run: make test
       - run: make build
       - run: make mobile-export

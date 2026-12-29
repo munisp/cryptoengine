@@ -54,6 +54,19 @@ func (s *Service) OpenDerivative(ctx context.Context, userID string, input domai
 	if _, _, err := marketParts(input.Market); err != nil {
 		return domain.DerivativePosition{}, err
 	}
+	if input.InstrumentType == "" {
+		input.InstrumentType = "perpetual"
+	}
+	var expiry any
+	if input.InstrumentType == "dated_future" {
+		parsed, parseErr := time.Parse(time.RFC3339, input.ExpiryAt)
+		if parseErr != nil || !parsed.After(time.Now().UTC()) || parsed.After(time.Now().UTC().Add(366*24*time.Hour)) {
+			return domain.DerivativePosition{}, domain.NewError("validation", "Dated futures require a future RFC3339 expiry within 366 days")
+		}
+		expiry = parsed
+	} else if input.InstrumentType != "perpetual" {
+		return domain.DerivativePosition{}, domain.NewError("validation", "Instrument type must be perpetual or dated_future")
+	}
 	if (input.Side != "long" && input.Side != "short") || input.QuantityAtomic == 0 || input.Leverage < 1 || input.Leverage > 20 || len(input.IdempotencyKey) < 12 {
 		return domain.DerivativePosition{}, domain.NewError("validation", "Valid side, quantity, leverage 1–20, and idempotency key are required")
 	}
@@ -86,6 +99,9 @@ func (s *Service) OpenDerivative(ctx context.Context, userID string, input domai
 	margin := marginValue.Uint64()
 	maintenance, _ := feeFor(notional, 100)
 	id := uuid.NewString()
+	if err = s.requirePortfolioCapacityTx(ctx, tx, userID, margin); err != nil {
+		return domain.DerivativePosition{}, err
+	}
 	if err = s.reserveTx(ctx, tx, userID, "USD", "derivative:"+id, margin); err != nil {
 		return domain.DerivativePosition{}, err
 	}
@@ -101,9 +117,9 @@ func (s *Service) OpenDerivative(ctx context.Context, userID string, input domai
 	if liquidation == 0 {
 		return domain.DerivativePosition{}, domain.NewError("validation", "Liquidation price underflow; increase position leverage safely")
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO derivative_positions(id,user_id,market,side,leverage,quantity_atomic,entry_price_ticks,margin_minor,maintenance_minor,liquidation_price_ticks,idempotency_key)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, userID, input.Market, input.Side, input.Leverage,
-		uintString(input.QuantityAtomic), uintString(mark), uintString(margin), uintString(maintenance), uintString(liquidation), input.IdempotencyKey)
+	_, err = tx.Exec(ctx, `INSERT INTO derivative_positions(id,user_id,market,side,leverage,quantity_atomic,entry_price_ticks,margin_minor,maintenance_minor,liquidation_price_ticks,idempotency_key,instrument_type,expiry_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, userID, input.Market, input.Side, input.Leverage,
+		uintString(input.QuantityAtomic), uintString(mark), uintString(margin), uintString(maintenance), uintString(liquidation), input.IdempotencyKey, input.InstrumentType, expiry)
 	if err != nil {
 		if isUniqueViolation(err) {
 			_ = tx.Rollback(ctx)
@@ -125,7 +141,12 @@ func (s *Service) replayDerivative(ctx context.Context, userID, id string, input
 	if err != nil {
 		return domain.DerivativePosition{}, err
 	}
-	if item.Market != input.Market || item.Side != input.Side || item.QuantityAtomic != uintString(input.QuantityAtomic) || item.Leverage != input.Leverage {
+	instrument := input.InstrumentType
+	if instrument == "" {
+		instrument = "perpetual"
+	}
+	if item.Market != input.Market || item.Side != input.Side || item.QuantityAtomic != uintString(input.QuantityAtomic) || item.Leverage != input.Leverage ||
+		item.InstrumentType != instrument || item.ExpiryAt != input.ExpiryAt && instrument == "dated_future" {
 		return domain.DerivativePosition{}, domain.NewError("idempotency_conflict", "Idempotency key was already used with different derivative instructions")
 	}
 	return item, nil
@@ -134,12 +155,13 @@ func (s *Service) replayDerivative(ctx context.Context, userID, id string, input
 func (s *Service) derivativeByID(ctx context.Context, userID, id string) (domain.DerivativePosition, error) {
 	var item domain.DerivativePosition
 	var opened time.Time
+	var expiry *time.Time
 	var quantityText, entryText string
 	err := s.pool.QueryRow(ctx, `SELECT p.id,p.market,p.side,p.leverage,p.quantity_atomic::text,p.entry_price_ticks::text,m.price_ticks::text,
-		p.margin_minor::text,p.maintenance_minor::text,p.liquidation_price_ticks::text,p.status,p.opened_at
+		p.margin_minor::text,p.maintenance_minor::text,p.liquidation_price_ticks::text,p.status,p.instrument_type,p.expiry_at,p.opened_at
 		FROM derivative_positions p JOIN market_ticks m ON m.market=p.market WHERE p.id=$1 AND p.user_id=$2`, id, userID).
 		Scan(&item.ID, &item.Market, &item.Side, &item.Leverage, &quantityText, &entryText, &item.MarkPriceTicks,
-			&item.MarginMinor, &item.MaintenanceMinor, &item.LiquidationPriceTicks, &item.Status, &opened)
+			&item.MarginMinor, &item.MaintenanceMinor, &item.LiquidationPriceTicks, &item.Status, &item.InstrumentType, &expiry, &opened)
 	if err != nil {
 		return item, domain.NewError("not_found", "Derivative position not found")
 	}
@@ -151,6 +173,9 @@ func (s *Service) derivativeByID(ctx context.Context, userID, id string) (domain
 		return item, err
 	}
 	item.QuantityAtomic, item.EntryPriceTicks, item.UnrealizedPnlMinor = quantityText, entryText, pnl.String()
+	if expiry != nil {
+		item.ExpiryAt = expiry.UTC().Format(time.RFC3339)
+	}
 	item.OpenedAt = opened.UTC().Format(time.RFC3339)
 	return item, nil
 }
@@ -747,6 +772,12 @@ func (s *Service) liquidateLoanIfDue(ctx context.Context, id string) (bool, erro
 }
 
 func (s *Service) MarkRisk(ctx context.Context) error {
+	if err := s.settleDatedFutures(ctx); err != nil {
+		return err
+	}
+	if _, err := s.SettleOptions(ctx); err != nil {
+		return err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT id,user_id FROM derivative_positions WHERE status='open' AND ((side='long' AND liquidation_price_ticks >= (SELECT price_ticks FROM market_ticks WHERE market=derivative_positions.market)) OR (side='short' AND liquidation_price_ticks <= (SELECT price_ticks FROM market_ticks WHERE market=derivative_positions.market)))`)
 	if err != nil {
 		return err
@@ -787,7 +818,7 @@ func (s *Service) MarkRisk(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return s.markPortfolioRisk(ctx)
 }
 
 func ParseUintForTest(value string) (uint64, error) { return strconv.ParseUint(value, 10, 64) }

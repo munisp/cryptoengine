@@ -19,3 +19,13 @@ test-results/
 apps/pwa/public/icons/*.png
 apps/mobile/assets/*.png
 .musepool/
+deploy/extensions/.runtime/
+deploy/extensions/wazuh/wazuh-ca/
+deploy/extensions/wazuh/wazuh-certificates/
+deploy/extensions/wazuh/wazuh-certs-tool.sh
+deploy/extensions/wazuh/config.yml
+deploy/extensions/wazuh/config/credentials/
+deploy/extensions/wazuh/config/root-ca/
+deploy/extensions/wazuh/config/wazuh_indexer/certs/
+deploy/extensions/wazuh/config/wazuh_manager/certs/
+deploy/extensions/wazuh/config/wazuh_dashboard/certs/

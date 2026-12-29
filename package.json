@@ -18,7 +18,11 @@
       "minimatch": "^11.0.30"
     },
     "stream-json": "^3.9.1",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "workbox-build": {
+      "glob": "^14.0.9",
+      "minimatch": "^11.0.31"
+    }
   },
   "engines": {
     "node": ">=22.13"

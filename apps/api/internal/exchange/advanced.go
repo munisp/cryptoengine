@@ -291,6 +291,26 @@ func (s *Service) RunScheduled(ctx context.Context) error {
 			return err
 		}
 	}
+	strategyRows, err := s.pool.Query(ctx, `SELECT id FROM exchange_orders WHERE order_type IN ('vwap','pov','adaptive','basis')
+		AND status IN ('open','partially_filled') AND next_run_at<=now() LIMIT 20`)
+	if err != nil {
+		return err
+	}
+	strategyIDs := []string{}
+	for strategyRows.Next() {
+		var id string
+		if err := strategyRows.Scan(&id); err != nil {
+			strategyRows.Close()
+			return err
+		}
+		strategyIDs = append(strategyIDs, id)
+	}
+	strategyRows.Close()
+	for _, id := range strategyIDs {
+		if err := s.executeStrategySlice(ctx, id); err != nil {
+			return err
+		}
+	}
 	return s.runRecurring(ctx)
 }
 

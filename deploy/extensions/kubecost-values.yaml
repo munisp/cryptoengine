@@ -1,0 +1,16 @@
+# Pinned deployment: kubecost/kubecost chart v3.3.2.
+# Kubecost 3 collects metrics through its FinOps agent; no legacy Prometheus
+# server is installed by this profile. Install with deploy/README.md commands.
+global:
+  clusterId: anytime-production
+
+frontend:
+  enabled: true
+  service:
+    type: ClusterIP
+
+networkCosts:
+  enabled: true
+
+clusterController:
+  enabled: false

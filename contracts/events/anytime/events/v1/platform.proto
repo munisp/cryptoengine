@@ -134,6 +134,13 @@ message WalletBroadcastChanged {
   string transaction_hash = 4;
   string status = 5;
   uint32 confirmations = 6;
+  uint32 required_confirmations = 7;
+  string network_fee_atomic = 8;
+  string nonce = 9;
+  google.protobuf.Struct resource_budget = 10;
+  string replacement_hash = 11;
+  google.protobuf.Timestamp provider_observed_at = 12;
+  uint32 version = 13;
 }
 
 message ReconciliationBreakOpened {

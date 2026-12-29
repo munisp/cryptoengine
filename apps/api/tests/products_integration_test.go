@@ -295,8 +295,18 @@ func TestBranchOTCComplianceAndWalletBroadcast(t *testing.T) {
 	requireStatus(t, http.StatusCreated, status, broadcast)
 	status, refreshed := system.request(t, http.MethodPost, "/v1/wallet-broadcasts/"+broadcast["id"].(string)+"/refresh", map[string]any{}, system.token, nil)
 	requireStatus(t, http.StatusOK, status, refreshed)
-	if refreshed["status"] != "confirmed" || refreshed["confirmations"].(float64) != 32 {
+	if refreshed["status"] != "confirmed" || refreshed["confirmations"].(float64) != 32 || refreshed["requiredConfirmations"].(float64) != 12 {
 		t.Fatalf("wallet confirmation refresh failed: %v", refreshed)
+	}
+	status, events := system.request(t, http.MethodGet, "/v1/wallet-broadcasts/"+broadcast["id"].(string)+"/events", nil, system.token, nil)
+	requireStatus(t, http.StatusOK, status, events)
+	if len(events["items"].([]any)) != 3 {
+		t.Fatalf("queued, broadcast, and confirmation observations must be immutable: %v", events)
+	}
+	status, reconciliation := system.request(t, http.MethodPost, "/v1/wallet-broadcasts/reconcile", map[string]any{}, system.token, nil)
+	requireStatus(t, http.StatusOK, status, reconciliation)
+	if reconciliation["examined"].(float64) != 0 {
+		t.Fatalf("finalized transaction remained in the reconciliation queue: %v", reconciliation)
 	}
 	var storedPayload string
 	if err := system.db.Pool.QueryRow(context.Background(), `SELECT signed_payload FROM wallet_broadcasts WHERE id=$1`, broadcast["id"]).Scan(&storedPayload); err != nil {

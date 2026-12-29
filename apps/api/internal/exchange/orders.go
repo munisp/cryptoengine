@@ -49,6 +49,16 @@ func validateOrder(input domain.OrderRequest) error {
 		if input.TWAPSlices < 2 || input.TWAPSlices > 100 || input.TWAPIntervalSeconds < 1 || input.TWAPIntervalSeconds > 86400 {
 			return domain.NewError("validation", "TWAP requires 2–100 slices and an interval of 1–86400 seconds")
 		}
+	case "vwap", "pov", "adaptive", "basis":
+		if input.TWAPSlices < 2 || input.TWAPSlices > 100 || input.TWAPIntervalSeconds < 1 || input.TWAPIntervalSeconds > 86400 {
+			return domain.NewError("validation", "Execution algorithms require 2–100 slices and an interval of 1–86400 seconds")
+		}
+		if input.OrderType == "pov" && (input.ParticipationBPS < 1 || input.ParticipationBPS > 5000) {
+			return domain.NewError("validation", "POV participation must be between 1 and 5000 basis points")
+		}
+		if input.OrderType == "adaptive" && (input.MaxSlippageBPS < 1 || input.MaxSlippageBPS > 1000) {
+			return domain.NewError("validation", "Adaptive execution requires a slippage cap of 1–1000 basis points")
+		}
 	default:
 		return domain.NewError("validation", "Unsupported order type")
 	}
@@ -79,6 +89,12 @@ func (s *Service) PlaceOrder(ctx context.Context, userID string, input domain.Or
 	}
 	if input.OrderType == "twap" {
 		return s.createTWAP(ctx, userID, input, hash)
+	}
+	if input.OrderType == "vwap" || input.OrderType == "pov" || input.OrderType == "adaptive" || input.OrderType == "basis" {
+		if err := s.featureEnabled(ctx, "exchange.execution_algorithms"); err != nil {
+			return domain.ExchangeOrder{}, err
+		}
+		return s.createExecutionStrategy(ctx, userID, input, hash)
 	}
 	if input.OrderType == "bracket" {
 		if err := s.featureEnabled(ctx, "exchange.advanced"); err != nil {

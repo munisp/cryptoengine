@@ -1,18 +1,42 @@
 groups:
+  - name: anytime-slo-recording
+    rules:
+      - record: anytime:http_requests:rate5m
+        expr: sum by (job) (rate(anytime_http_requests_total[5m]))
+      - record: anytime:http_errors:rate5m
+        expr: sum by (job) (rate(anytime_http_requests_total{status=~"5.."}[5m]))
+      - record: anytime:http_availability:ratio5m
+        expr: 1 - (anytime:http_errors:rate5m / clamp_min(anytime:http_requests:rate5m, 0.000001))
   - name: anytime-availability
     rules:
       - alert: AnytimeServiceDown
         expr: up{job=~"anytime-api|anytime-dapr|keycloak"} == 0
         for: 2m
-        labels:
-          severity: critical
+        labels: { severity: critical }
         annotations:
           summary: "Required platform service is unavailable"
           description: "{{ $labels.job }} has failed its Prometheus target check for two minutes."
+      - alert: AnytimeAvailabilitySLOBreach
+        expr: anytime:http_availability:ratio5m < 0.999 and anytime:http_requests:rate5m > 0.1
+        for: 10m
+        labels: { severity: critical, slo: availability }
+        annotations:
+          summary: "Anytime API availability is below 99.9%"
+      - alert: AnytimeLatencySLOBreach
+        expr: histogram_quantile(0.95, sum by (job,le) (rate(anytime_http_request_duration_seconds_bucket{route!="/metrics"}[5m]))) > 1
+        for: 10m
+        labels: { severity: warning, slo: latency }
+        annotations:
+          summary: "Anytime API p95 latency exceeds one second"
       - alert: AnytimeHighMemoryResident
         expr: process_resident_memory_bytes{job="anytime-api"} > 1073741824
         for: 10m
-        labels:
-          severity: warning
+        labels: { severity: warning }
         annotations:
           summary: "Anytime API resident memory exceeds 1 GiB"
+      - alert: AnytimeBackupOverdue
+        expr: time() - anytime_backup_last_success_timestamp_seconds > 93600
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "A verified PostgreSQL backup has not completed in 26 hours"

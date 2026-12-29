@@ -2,7 +2,7 @@ openapi: 3.1.0
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: Anytime OSS Platform API
-  version: 1.2.0
+  version: 1.3.0
   description: >-
     Sandbox-first financial platform contract. Monetary values are decimal strings
     in integer minor units. Simulator references never represent real settlement.
@@ -148,11 +148,32 @@ paths:
       responses:
         "101": { description: WebSocket upgrade successful }
         "401": { $ref: "#/components/responses/Error" }
+  /v1/exchange/direct/{market}/snapshot:
+    get:
+      tags: [Exchange]
+      summary: Read a consistent public direct-feed snapshot
+      security: []
+      parameters:
+        - name: market
+          in: path
+          required: true
+          schema: { type: string, example: BTC-USD }
+      responses:
+        "200":
+          description: Market, book and trades at one sequence
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MarketStreamSnapshot" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/exchange/orders:
     get:
       tags: [Exchange]
       responses:
-        "200": { $ref: "#/components/responses/Resource" }
+        "200":
+          description: Persistent order history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExchangeOrderList" }
     post:
       tags: [Exchange]
       requestBody:
@@ -161,7 +182,11 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ExchangeOrderInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Accepted order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExchangeOrder" }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /v1/exchange/orders/{id}/cancel:
@@ -210,11 +235,104 @@ paths:
                 action: { type: string, enum: [pause, resume, cancel] }
       responses:
         "200": { $ref: "#/components/responses/Resource" }
+  /v1/portfolio-margin:
+    get:
+      tags: [Exchange]
+      responses:
+        "200":
+          description: Unified portfolio equity and margin requirements
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortfolioMarginSnapshot" }
+    put:
+      tags: [Exchange]
+      summary: Enable or disable hedged portfolio-margin offsets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated portfolio-margin snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortfolioMarginSnapshot" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/options/positions:
+    get:
+      tags: [Exchange]
+      responses:
+        "200":
+          description: Long European option positions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OptionPositionList" }
+    post:
+      tags: [Exchange]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OptionInput" }
+      responses:
+        "201":
+          description: Option with exact premium reservation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OptionPosition" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/exchange/rfqs:
+    get:
+      tags: [Exchange]
+      responses:
+        "200":
+          description: Institutional RFQ history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstitutionalRFQList" }
+    post:
+      tags: [Exchange]
+      description: Creates simulated candidates only in sandbox. Live mode requires approved liquidity adapters.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RFQInput" }
+      responses:
+        "201":
+          description: Ranked RFQ candidates
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstitutionalRFQ" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/exchange/rfqs/{id}/accept:
+    post:
+      tags: [Exchange]
+      summary: Execute an unexpired winning RFQ through the order book
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200":
+          description: Accepted RFQ with its execution order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstitutionalRFQ" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/derivatives/positions:
     get:
       tags: [Exchange]
       responses:
-        "200": { $ref: "#/components/responses/Resource" }
+        "200":
+          description: Derivative positions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DerivativePositionList" }
     post:
       tags: [Exchange]
       description: Launch-flag and step-up controlled sandbox institutional product.
@@ -224,7 +342,11 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/DerivativeInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Opened derivative position
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DerivativePosition" }
         "403": { $ref: "#/components/responses/Error" }
   /v1/derivatives/positions/{id}/close:
     post:
@@ -296,7 +418,11 @@ paths:
     get:
       tags: [Wallets]
       responses:
-        "200": { $ref: "#/components/responses/Resource" }
+        "200":
+          description: Signed broadcast register
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WalletBroadcastList" }
     post:
       tags: [Wallets]
       description: Accepts only a locally signed payload; never accepts seed phrases or private keys.
@@ -306,8 +432,34 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/BroadcastInput" }
       responses:
-        "201": { $ref: "#/components/responses/Resource" }
+        "201":
+          description: Accepted signed broadcast
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WalletBroadcast" }
         "400": { $ref: "#/components/responses/Error" }
+  /v1/wallet-broadcasts/reconcile:
+    post:
+      tags: [Wallets]
+      summary: Reconcile provider observations for the authenticated user
+      responses:
+        "200":
+          description: Reconciliation counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WalletReconciliationSummary" }
+  /v1/wallet-broadcasts/{id}/events:
+    get:
+      tags: [Wallets]
+      summary: Read immutable lifecycle and provider-observation history
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200":
+          description: Append-only broadcast events
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WalletBroadcastEventList" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/wallet-broadcasts/{id}/refresh:
     post:
       tags: [Wallets]
@@ -997,10 +1149,68 @@ components:
         address: { type: string, minLength: 8, maxLength: 128 }
     BroadcastInput:
       type: object
-      required: [walletId, signedPayload]
+      required: [walletId, signedPayload, networkFeeAtomic, nonce, resourceBudget]
       properties:
         walletId: { type: string, format: uuid }
         signedPayload: { type: string, minLength: 16, maxLength: 1000000 }
+        networkFeeAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        nonce: { $ref: "#/components/schemas/MinorUnits" }
+        resourceBudget:
+          type: [object, "null"]
+          additionalProperties: true
+          description: Chain-specific gas, compute, energy or bandwidth limits; never contains secret key material.
+    WalletBroadcast:
+      type: object
+      required: [id, walletId, payloadHash, status, confirmations, providerReference, requiredConfirmations, networkFeeAtomic, nonce, resourceBudget, version, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        walletId: { type: string, format: uuid }
+        payloadHash: { type: string }
+        transactionHash: { type: string }
+        status: { type: string, enum: [queued, broadcast, confirmed, failed, dropped, replaced, reorged] }
+        confirmations: { type: integer, minimum: 0 }
+        providerReference: { type: string }
+        failureReason: { type: string }
+        requiredConfirmations: { type: integer, minimum: 1 }
+        networkFeeAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        nonce: { $ref: "#/components/schemas/MinorUnits" }
+        resourceBudget: { type: [object, "null"], additionalProperties: true }
+        replacementHash: { type: string }
+        providerObservedAt: { type: string, format: date-time }
+        version: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+    WalletBroadcastList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WalletBroadcast" }
+    WalletBroadcastEvent:
+      type: object
+      required: [id, toStatus, confirmations, detail, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        fromStatus: { type: string }
+        toStatus: { type: string }
+        confirmations: { type: integer, minimum: 0 }
+        transactionHash: { type: string }
+        detail: { type: [object, "null"], additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+    WalletBroadcastEventList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WalletBroadcastEvent" }
+    WalletReconciliationSummary:
+      type: object
+      required: [examined, updated, failed]
+      properties:
+        examined: { type: integer, minimum: 0 }
+        updated: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
     BankTransferInput:
       type: object
       required: [bankAccountId, rail, direction, counterpartyName, counterpartyAccountRef, amountMinor, idempotencyKey]
@@ -1233,6 +1443,204 @@ components:
         outcome: { type: string, enum: [completed, failed], description: Required for checkout.refund; inferred from refund.completed or refund.failed. }
         settlementReference: { type: string, description: Required for live refund completion; simulated evidence is rejected for live providers. }
         failureCode: { type: string }
+    Market:
+      type: object
+      required: [id, baseAsset, quoteAsset, priceTicks, bestBidTicks, bestAskTicks, source, providerMode, sequence, observedAt]
+      properties:
+        id: { type: string, example: BTC-USD }
+        baseAsset: { type: string }
+        quoteAsset: { type: string }
+        priceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        bestBidTicks: { $ref: "#/components/schemas/MinorUnits" }
+        bestAskTicks: { $ref: "#/components/schemas/MinorUnits" }
+        source: { type: string }
+        providerMode: { type: string, enum: [simulator, live] }
+        sequence: { type: integer, format: int64 }
+        observedAt: { type: string, format: date-time }
+    OrderBookLevel:
+      type: object
+      required: [priceTicks, quantityAtomic, orderCount]
+      properties:
+        priceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        orderCount: { type: integer, minimum: 0 }
+    OrderBook:
+      type: object
+      required: [market, bids, asks, sequence, observedAt]
+      properties:
+        market: { type: string }
+        bids: { type: array, items: { $ref: "#/components/schemas/OrderBookLevel" } }
+        asks: { type: array, items: { $ref: "#/components/schemas/OrderBookLevel" } }
+        sequence: { type: integer, format: int64 }
+        observedAt: { type: string, format: date-time }
+    Trade:
+      type: object
+      required: [id, market, buyOrderId, sellOrderId, priceTicks, quantityAtomic, quoteMinor, buyerFeeMinor, sellerFeeMinor, providerMode, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        market: { type: string }
+        buyOrderId: { type: string, format: uuid }
+        sellOrderId: { type: string, format: uuid }
+        priceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        quoteMinor: { $ref: "#/components/schemas/MinorUnits" }
+        buyerFeeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        sellerFeeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        providerMode: { type: string, enum: [simulator, live] }
+        createdAt: { type: string, format: date-time }
+    MarketStreamSnapshot:
+      type: object
+      required: [type, marketId, sequence, market, book, trades]
+      properties:
+        type: { type: string, const: snapshot }
+        marketId: { type: string }
+        sequence: { type: integer, format: int64 }
+        market: { $ref: "#/components/schemas/Market" }
+        book: { $ref: "#/components/schemas/OrderBook" }
+        trades: { type: array, items: { $ref: "#/components/schemas/Trade" } }
+    ExchangeOrder:
+      type: object
+      required: [id, market, side, orderType, status, quantityAtomic, remainingAtomic, limitPriceTicks, stopPriceTicks, takeProfitTicks, timeInForce, filledQuoteMinor, clientOrderId, providerMode, participationBps, maxSlippageBps, basisOffsetTicks, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        market: { type: string }
+        side: { type: string, enum: [buy, sell] }
+        orderType: { type: string, enum: [market, limit, stop_limit, bracket, twap, vwap, pov, adaptive, basis] }
+        status: { type: string }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        remainingAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        limitPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        stopPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        takeProfitTicks: { $ref: "#/components/schemas/MinorUnits" }
+        timeInForce: { type: string, enum: [GTC, IOC, FOK, GTD] }
+        filledQuoteMinor: { $ref: "#/components/schemas/MinorUnits" }
+        clientOrderId: { type: string }
+        parentOrderId: { type: string, format: uuid }
+        nextRunAt: { type: string, format: date-time }
+        providerMode: { type: string, enum: [simulator, live] }
+        participationBps: { type: integer, minimum: 0 }
+        maxSlippageBps: { type: integer, minimum: 0 }
+        basisOffsetTicks: { type: string, pattern: "^-?[0-9]+$" }
+        createdAt: { type: string, format: date-time }
+    ExchangeOrderList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ExchangeOrder" } }
+    DerivativePosition:
+      type: object
+      required: [id, market, side, leverage, quantityAtomic, entryPriceTicks, markPriceTicks, marginMinor, maintenanceMinor, liquidationPriceTicks, unrealizedPnlMinor, status, instrumentType, openedAt]
+      properties:
+        id: { type: string, format: uuid }
+        market: { type: string }
+        side: { type: string, enum: [long, short] }
+        leverage: { type: integer, minimum: 1, maximum: 20 }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        entryPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        markPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        marginMinor: { $ref: "#/components/schemas/MinorUnits" }
+        maintenanceMinor: { $ref: "#/components/schemas/MinorUnits" }
+        liquidationPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        unrealizedPnlMinor: { type: string, pattern: "^-?[0-9]+$" }
+        status: { type: string }
+        instrumentType: { type: string, enum: [perpetual, dated_future] }
+        expiryAt: { type: string, format: date-time }
+        openedAt: { type: string, format: date-time }
+    DerivativePositionList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/DerivativePosition" } }
+    PortfolioMarginSnapshot:
+      type: object
+      required: [enabled, equityMinor, availableCashMinor, positionMarginMinor, unrealizedPnlMinor, spotCollateralMinor, loanCollateralMinor, loanDebtMinor, initialRequirementMinor, maintenanceRequirementMinor, availableMarginMinor, maintenanceHealthy, collateralHaircutBps, loanCollateralHaircutBps]
+      properties:
+        enabled: { type: boolean }
+        equityMinor: { type: string, pattern: "^-?[0-9]+$" }
+        availableCashMinor: { $ref: "#/components/schemas/MinorUnits" }
+        positionMarginMinor: { $ref: "#/components/schemas/MinorUnits" }
+        unrealizedPnlMinor: { type: string, pattern: "^-?[0-9]+$" }
+        spotCollateralMinor: { $ref: "#/components/schemas/MinorUnits" }
+        loanCollateralMinor: { $ref: "#/components/schemas/MinorUnits" }
+        loanDebtMinor: { $ref: "#/components/schemas/MinorUnits" }
+        initialRequirementMinor: { $ref: "#/components/schemas/MinorUnits" }
+        maintenanceRequirementMinor: { $ref: "#/components/schemas/MinorUnits" }
+        availableMarginMinor: { type: string, pattern: "^-?[0-9]+$" }
+        maintenanceHealthy: { type: boolean }
+        collateralHaircutBps: { type: integer, minimum: 0, maximum: 10000 }
+        loanCollateralHaircutBps: { type: integer, minimum: 0, maximum: 10000 }
+    OptionInput:
+      type: object
+      required: [market, optionType, quantityAtomic, strikePriceTicks, maxPremiumMinor, expiryAt, idempotencyKey]
+      properties:
+        market: { type: string, example: BTC-USD }
+        optionType: { type: string, enum: [call, put] }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        strikePriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        maxPremiumMinor: { $ref: "#/components/schemas/MinorUnits" }
+        expiryAt: { type: string, format: date-time, description: Future expiry no more than 366 days ahead. }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    OptionPosition:
+      type: object
+      required: [id, market, optionType, quantityAtomic, strikePriceTicks, markPriceTicks, premiumMinor, currentPayoffMinor, settledPayoffMinor, expiryAt, status, openedAt]
+      properties:
+        id: { type: string, format: uuid }
+        market: { type: string }
+        optionType: { type: string, enum: [call, put] }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        strikePriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        markPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        premiumMinor: { $ref: "#/components/schemas/MinorUnits" }
+        currentPayoffMinor: { $ref: "#/components/schemas/MinorUnits" }
+        settledPayoffMinor: { $ref: "#/components/schemas/MinorUnits" }
+        expiryAt: { type: string, format: date-time }
+        status: { type: string, enum: [open, expired] }
+        openedAt: { type: string, format: date-time }
+    OptionPositionList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/OptionPosition" } }
+    RFQInput:
+      type: object
+      required: [market, side, quantityAtomic, idempotencyKey]
+      properties:
+        market: { type: string, example: BTC-USD }
+        side: { type: string, enum: [buy, sell] }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    RFQCandidate:
+      type: object
+      required: [provider, priceTicks, quoteMinor, feeMinor, totalMinor]
+      properties:
+        provider: { type: string }
+        priceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        quoteMinor: { $ref: "#/components/schemas/MinorUnits" }
+        feeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        totalMinor: { $ref: "#/components/schemas/MinorUnits" }
+    InstitutionalRFQ:
+      type: object
+      required: [id, market, side, quantityAtomic, winningProvider, priceTicks, quoteMinor, feeMinor, candidates, status, providerMode, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        market: { type: string }
+        side: { type: string, enum: [buy, sell] }
+        quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
+        winningProvider: { type: string }
+        priceTicks: { $ref: "#/components/schemas/MinorUnits" }
+        quoteMinor: { $ref: "#/components/schemas/MinorUnits" }
+        feeMinor: { $ref: "#/components/schemas/MinorUnits" }
+        candidates: { type: array, items: { $ref: "#/components/schemas/RFQCandidate" } }
+        status: { type: string, enum: [open, accepted, expired] }
+        orderId: { type: string, format: uuid }
+        providerMode: { type: string, enum: [simulator, live] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    InstitutionalRFQList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/InstitutionalRFQ" } }
     StreamTicketInput:
       type: object
       required: [market]
@@ -1244,7 +1652,7 @@ components:
       properties:
         market: { type: string, example: BTC-USD }
         side: { type: string, enum: [buy, sell] }
-        orderType: { type: string, enum: [market, limit, stop_limit, bracket, twap] }
+        orderType: { type: string, enum: [market, limit, stop_limit, bracket, twap, vwap, pov, adaptive, basis] }
         quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
         limitPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
         stopPriceTicks: { $ref: "#/components/schemas/MinorUnits" }
@@ -1252,6 +1660,9 @@ components:
         timeInForce: { type: string, enum: [GTC, IOC, FOK, GTD], default: GTC }
         twapSlices: { type: integer, minimum: 0, maximum: 100 }
         twapIntervalSeconds: { type: integer, minimum: 0, maximum: 86400 }
+        participationBps: { type: integer, minimum: 0, maximum: 5000, description: Required for POV; 1–5000. }
+        maxSlippageBps: { type: integer, minimum: 0, maximum: 1000, description: Required for adaptive execution; 1–1000. }
+        basisOffsetTicks: { type: string, pattern: "^-?[0-9]+$", description: Signed atomic price offset for basis execution. }
         clientOrderId: { type: string, minLength: 8, maxLength: 128 }
     RecurringBuyInput:
       type: object
@@ -1262,12 +1673,14 @@ components:
         cadence: { type: string, enum: [daily, weekly, monthly] }
     DerivativeInput:
       type: object
-      required: [market, side, quantityAtomic, leverage, idempotencyKey]
+      required: [market, side, quantityAtomic, leverage, instrumentType, expiryAt, idempotencyKey]
       properties:
         market: { type: string, example: BTC-USD }
         side: { type: string, enum: [long, short] }
         quantityAtomic: { $ref: "#/components/schemas/MinorUnits" }
         leverage: { type: integer, minimum: 1, maximum: 20 }
+        instrumentType: { type: string, enum: [perpetual, dated_future], default: perpetual }
+        expiryAt: { type: string, description: RFC3339 future expiry required for dated_future; empty for perpetual. }
         idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
     LoanInput:
       type: object

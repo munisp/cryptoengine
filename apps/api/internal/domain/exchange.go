@@ -24,6 +24,9 @@ type OrderRequest struct {
 	TimeInForce         string `json:"timeInForce"`
 	TWAPSlices          int    `json:"twapSlices"`
 	TWAPIntervalSeconds int    `json:"twapIntervalSeconds"`
+	ParticipationBPS    int    `json:"participationBps"`
+	MaxSlippageBPS      int    `json:"maxSlippageBps"`
+	BasisOffsetTicks    int64  `json:"basisOffsetTicks,string"`
 	ClientOrderID       string `json:"clientOrderId"`
 }
 
@@ -44,6 +47,9 @@ type ExchangeOrder struct {
 	ParentOrderID    string `json:"parentOrderId,omitempty"`
 	NextRunAt        string `json:"nextRunAt,omitempty"`
 	ProviderMode     string `json:"providerMode"`
+	ParticipationBPS int    `json:"participationBps"`
+	MaxSlippageBPS   int    `json:"maxSlippageBps"`
+	BasisOffsetTicks string `json:"basisOffsetTicks"`
 	CreatedAt        string `json:"createdAt"`
 }
 
@@ -104,6 +110,8 @@ type DerivativeRequest struct {
 	Side           string `json:"side"`
 	QuantityAtomic uint64 `json:"quantityAtomic,string"`
 	Leverage       int    `json:"leverage"`
+	InstrumentType string `json:"instrumentType"`
+	ExpiryAt       string `json:"expiryAt"`
 	IdempotencyKey string `json:"idempotencyKey"`
 }
 
@@ -120,6 +128,8 @@ type DerivativePosition struct {
 	LiquidationPriceTicks string `json:"liquidationPriceTicks"`
 	UnrealizedPnlMinor    string `json:"unrealizedPnlMinor"`
 	Status                string `json:"status"`
+	InstrumentType        string `json:"instrumentType"`
+	ExpiryAt              string `json:"expiryAt,omitempty"`
 	OpenedAt              string `json:"openedAt"`
 }
 

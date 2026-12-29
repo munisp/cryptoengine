@@ -25,6 +25,16 @@ func (s *Server) exchangeOrderBook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, book)
 }
 
+func (s *Server) exchangeDirectSnapshot(w http.ResponseWriter, r *http.Request) {
+	snapshot, err := s.exchange.StreamSnapshot(r.Context(), chi.URLParam(r, "market"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
 func (s *Server) exchangeOrders(w http.ResponseWriter, r *http.Request) {
 	items, err := s.exchange.Orders(r.Context(), currentUser(r).ID)
 	if err != nil {

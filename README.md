@@ -11,11 +11,12 @@ A polyglot, sandbox-first open-finance platform with working customer and operat
 - **Cards**: virtual/physical issuing, channel controls, limits, holds, clearing, reversal, expiration, full or partial disputes, optional provisional credit, safe won/lost/withdrawn resolution, and last-four-only storage.
 - **Business**: exact invoices, recurring generation, public invoice documents, stablecoin checkout, separate principal/fee settlement, proportional refund fee rebates, live-pending cash reservations, expenses, category reports, and balanced accounting CSV exports.
 - **Operations**: RBAC, OIDC RS256/JWKS rotation, step-up enforcement, compliance queues, filing evidence, branch OTC and CTR creation, reconciliation breaks, audit records, and feature flags.
-- **Exchange**: persistent price-time matching, exact settlement, market/limit/stop-limit/bracket/TWAP orders, first-execution OCO sibling cancellation (including partial fills), shared remainder reservations, recurring buys, concurrent idempotent replay, and launch-controlled derivatives with rounded-up margin, collateralized lending, liquidation, and variable-rate yield. Derivative, loan, and yield idempotency keys reject changed instructions.
-- **Professional connectivity**: short-lived single-use WebSocket tickets, sequence-aware public market snapshots with REST fallback, and optional FIX 4.4 TCP order entry with authenticated Logon, heartbeats, execution reports, cancel/status requests, exact decimal conversion, and idempotent replay. Production FIX listeners require TLS.
-- **Self-custody**: BIP-39 vaults, EVM/Solana/TRON derivation and local signing, public watch-only addresses, and signed-payload-only relay. PWA secrets remain in memory; native secrets use device-authenticated secure storage.
+- **Exchange**: persistent price-time matching, exact settlement, market/limit/stop-limit/bracket/TWAP/VWAP/POV/adaptive/basis orders, first-execution OCO sibling cancellation (including partial fills), shared remainder reservations, recurring buys, and concurrent idempotent replay. Launch-controlled perpetual and dated futures, long European options, unified portfolio margin with hedged offsets, deterministic sandbox RFQs, collateralized lending, liquidation, and variable-rate yield retain strict financial invariants and idempotency checks.
+- **Professional connectivity**: short-lived single-use WebSocket tickets, sequence-aware public direct-market snapshots with REST fallback, and optional FIX 4.4/FIX 5.0 SP2 TCP sessions with authenticated Logon, FIX 5.0 application-version negotiation, heartbeats, market-data snapshots, execution reports, cancel/status requests, exact decimal conversion, and idempotent replay. Production FIX listeners require TLS.
+- **Self-custody**: BIP-39 vaults, EVM/Solana/TRON derivation and local signing, public watch-only addresses, and signed-payload-only relay. Broadcasts include fee, nonce and resource metadata, immutable lifecycle events, finality thresholds, replacement/reorganization handling, and explicit/background reconciliation. PWA secrets remain in memory; native secrets use device-authenticated secure storage.
 - **Channels**: WhatsApp linking and sandbox simulation, signed Cloud API webhooks, deterministic risk scoring, geo-velocity/device/KYC/sanctions signals, and batch risk analytics.
-- **Platform**: Kafka/Dapr outbox publication, Temporal workflows, optional TigerBeetle projection, Prometheus metrics, OpenAPI 3.1, and versioned protobuf events.
+- **Analytics**: recursively sanitized bronze/silver/gold event processing with Zstandard Parquet, Delta Lake replay protection, DataFusion SQL, Spark and Flink aggregation, distributed Ray normalization, Sedona geofencing, PostgreSQL export, and sanitized Fluvio publication.
+- **Platform**: Kafka/Dapr outbox publication, Temporal workflows, optional TigerBeetle projection, Prometheus metrics and SLO alerts, OpenAPI 3.1, versioned protobuf events, encrypted backup/restore-drill evidence, resilience evidence, and signed release images.
 
 All provider simulations are labeled. No real credentials are included.
 
@@ -23,7 +24,8 @@ All provider simulations are labeled. No real credentials are included.
 
 - `apps/api` — Go HTTP API, PostgreSQL orchestration, OIDC/RBAC, financial products, providers, workflows, outbox, metrics, and integration tests
 - `apps/ledger-core` — Rust static library for exact arithmetic, balanced-entry validation, EIP-55, Solana, and TRON Base58Check validation
-- `apps/risk-service` — Python FastAPI deterministic scoring and analytics
+- `apps/risk-service` — Python FastAPI deterministic scoring and risk analytics
+- `apps/analytics-service` — Delta/Parquet/DataFusion lakehouse plus Spark, Flink, Ray, Sedona, and Fluvio jobs
 - `apps/mojaloop-simulator` — explicitly labeled local quote/transfer switch simulator
 - `apps/pwa` — React/TypeScript installable customer and operations workspace
 - `apps/mobile` — Expo/React Native application with secure on-device vault
@@ -55,7 +57,7 @@ npm run dev
 
 Without `DATABASE_URL`, the API starts a real embedded PostgreSQL 17 database under `DATA_DIR`.
 
-Set `FIX_LISTEN_ADDRESS=127.0.0.1:4400` to enable the sandbox FIX 4.4 listener. Logon uses `Username(553)` as the authenticated user UUID and `Password(554)` as that user's bearer session token; `TargetCompID(56)` is `ANYTIME`. Use TLS between any untrusted networks. Production requires `FIX_TLS_CERT_FILE` and `FIX_TLS_KEY_FILE`, and plain-text FIX must never be exposed publicly.
+Set `FIX_LISTEN_ADDRESS=127.0.0.1:4400` to enable the sandbox FIX listener. Both `FIX.4.4` and `FIX.5.0SP2` envelopes are accepted; FIX 5.0 SP2 Logon must negotiate `DefaultApplVerID(1137)=9`. Logon uses `Username(553)` as the authenticated user UUID and `Password(554)` as that user's bearer session token; `TargetCompID(56)` is `ANYTIME`. Use TLS between any untrusted networks. Production requires `FIX_TLS_CERT_FILE` and `FIX_TLS_KEY_FILE`, and plain-text FIX must never be exposed publicly.
 
 The default ramp router selects the lowest total fee across two explicitly simulated providers. Configure `RAMP_PROVIDER`, `RAMP_API_URL`, and `RAMP_API_TOKEN` to use the live HTTP adapter contract. Live execution always starts as `pending`; the response cannot mark itself settled or supply trusted settlement evidence. Configure `RAMP_WEBHOOK_SECRET` and verify `X-Anytime-Signature-256` on `POST /v1/providers/ramp/webhook`. A signed completion posts the existing reservation once; a signed failure appends exact offsets and releases the reservation. Production API and Temporal worker startup require the live ramp settings and never fall back to sandbox providers.
 
@@ -79,7 +81,7 @@ make build
 make mobile-export
 ```
 
-The suites cover Rust invariants and address checksums, Python risk analytics, Go/Rust bridge behavior, OIDC key rotation and RBAC, conversion idempotency, ramp arithmetic and routing, pending reservations, signed completion/failure callbacks and replay safety, ACH availability and compensation, card holds, invoice arithmetic, merchant settlement, exact sequential refund rebates, live refund completion/failure, dispute provisional-credit corrections, payout replay, balanced accounting exports, OTC/CTR, SAR evidence, wallet relay, reconciliation freezes, Mojaloop commit/abort/replay behavior, exchange matching and liquidation, partial-fill OCO reservation safety, concurrent order and institutional replay, exact margin and collateral reservations, WebSocket ticket/stream sequencing, and real FIX TCP sessions.
+The suites cover Rust invariants and address checksums, Python risk analytics, Delta/Parquet/DataFusion replay and sanitization behavior, Go/Rust bridge behavior, OIDC key rotation and RBAC, conversion idempotency, ramp arithmetic and routing, pending reservations, signed completion/failure callbacks and replay safety, ACH availability and compensation, card holds, invoice arithmetic, merchant settlement, exact sequential refund rebates, live refund completion/failure, dispute provisional-credit corrections, payout replay, balanced accounting exports, OTC/CTR, SAR evidence, wallet relay/finality/reorganization/replacement history, reconciliation freezes, Mojaloop commit/abort/replay behavior, exchange matching and liquidation, partial-fill OCO reservation safety, concurrent order and institutional replay, unified margin, options, dated futures, RFQs and scheduled algorithms, WebSocket ticket/stream sequencing, and real FIX 4.4/FIX 5.0 SP2 TCP sessions. `make validate-assets` also checks institutional contracts and the optional analytics/security/FinOps deployment assets.
 
 ## WhatsApp Cloud API
 
@@ -87,4 +89,4 @@ Set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WH
 
 ## Production boundary
 
-This repository is not authorization for real-money launch. Live provider approval, regulatory approval, DFSP/switch certification, independent wallet/security review, high-availability stateful deployment, disaster-recovery evidence, and production migration rehearsal remain mandatory release gates. See `docs/runbooks/release.md` before enabling real funds. Seed phrases and private keys must never be sent to the backend.
+This repository is not authorization for real-money launch. Live liquidity and provider approval, qualified custody, regulatory approval, DFSP/switch certification, independent wallet/mobile/security review, and external operating approvals remain mandatory release gates. Multi-AZ/stateful operation, restore and disaster-recovery drills, resilience and SLO evidence, signed-image verification, and production migration rehearsal must be executed and evidenced in the target environment; the included assets and tests do not self-certify those outcomes. Optional Fluvio, OpenSearch, OpenCTI, Wazuh, open-appsec, and Kubecost integrations are single-host/statically validated assets, not a highly available production deployment. See `docs/runbooks/release.md` before enabling real funds. Seed phrases and private keys must never be sent to the backend.

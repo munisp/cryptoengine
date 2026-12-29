@@ -460,12 +460,38 @@ export interface WalletBroadcast {
   confirmations: number;
   providerReference: string;
   failureReason?: string;
+  requiredConfirmations: number;
+  networkFeeAtomic: string;
+  nonce: string;
+  resourceBudget: Record<string, unknown> | null;
+  replacementHash?: string;
+  providerObservedAt?: string;
+  version: number;
   createdAt: string;
+}
+
+export interface WalletBroadcastEvent {
+  id: number;
+  fromStatus?: string;
+  toStatus: string;
+  confirmations: number;
+  transactionHash?: string;
+  detail: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface WalletReconciliationSummary {
+  examined: number;
+  updated: number;
+  failed: number;
 }
 
 export const broadcastInputSchema = z.object({
   walletId: z.string().uuid(),
   signedPayload: z.string().trim().min(16).max(1_000_000),
+  networkFeeAtomic: z.string().regex(/^[0-9]+$/),
+  nonce: z.string().regex(/^[0-9]+$/),
+  resourceBudget: z.record(z.string(), z.unknown()).nullable(),
 });
 export type BroadcastInput = z.infer<typeof broadcastInputSchema>;
 
@@ -573,7 +599,7 @@ export interface Market {
 export interface OrderRequest {
   market: string;
   side: "buy" | "sell";
-  orderType: "market" | "limit" | "stop_limit" | "bracket" | "twap";
+  orderType: "market" | "limit" | "stop_limit" | "bracket" | "twap" | "vwap" | "pov" | "adaptive" | "basis";
   quantityAtomic: string;
   limitPriceTicks: string;
   stopPriceTicks: string;
@@ -581,6 +607,9 @@ export interface OrderRequest {
   timeInForce: "GTC" | "IOC" | "FOK" | "GTD";
   twapSlices: number;
   twapIntervalSeconds: number;
+  participationBps: number;
+  maxSlippageBps: number;
+  basisOffsetTicks: string;
   clientOrderId: string;
 }
 
@@ -601,6 +630,9 @@ export interface ExchangeOrder {
   parentOrderId?: string;
   nextRunAt?: string;
   providerMode: string;
+  participationBps: number;
+  maxSlippageBps: number;
+  basisOffsetTicks: string;
   createdAt: string;
 }
 
@@ -629,6 +661,16 @@ export interface MarketStreamSnapshot {
   trades: Trade[];
 }
 export interface RecurringBuy { id: string; market: string; amountMinor: string; cadence: string; status: string; nextRunAt: string }
+export interface DerivativeRequest {
+  market: string;
+  side: "long" | "short";
+  quantityAtomic: string;
+  leverage: number;
+  instrumentType: "perpetual" | "dated_future";
+  expiryAt: string;
+  idempotencyKey: string;
+}
+
 export interface DerivativePosition {
   id: string;
   market: string;
@@ -642,6 +684,8 @@ export interface DerivativePosition {
   liquidationPriceTicks: string;
   unrealizedPnlMinor: string;
   status: string;
+  instrumentType: "perpetual" | "dated_future";
+  expiryAt?: string;
   openedAt: string;
 }
 export interface MarginLoan {
@@ -665,4 +709,78 @@ export interface YieldPosition {
   annualRateBps: number;
   status: string;
   startedAt: string;
+}
+
+export interface PortfolioMarginSnapshot {
+  enabled: boolean;
+  equityMinor: string;
+  availableCashMinor: string;
+  positionMarginMinor: string;
+  unrealizedPnlMinor: string;
+  spotCollateralMinor: string;
+  loanCollateralMinor: string;
+  loanDebtMinor: string;
+  initialRequirementMinor: string;
+  maintenanceRequirementMinor: string;
+  availableMarginMinor: string;
+  maintenanceHealthy: boolean;
+  collateralHaircutBps: number;
+  loanCollateralHaircutBps: number;
+}
+
+export interface OptionRequest {
+  market: string;
+  optionType: "call" | "put";
+  quantityAtomic: string;
+  strikePriceTicks: string;
+  maxPremiumMinor: string;
+  expiryAt: string;
+  idempotencyKey: string;
+}
+
+export interface OptionPosition {
+  id: string;
+  market: string;
+  optionType: "call" | "put";
+  quantityAtomic: string;
+  strikePriceTicks: string;
+  markPriceTicks: string;
+  premiumMinor: string;
+  currentPayoffMinor: string;
+  settledPayoffMinor: string;
+  expiryAt: string;
+  status: string;
+  openedAt: string;
+}
+
+export interface RFQRequest {
+  market: string;
+  side: "buy" | "sell";
+  quantityAtomic: string;
+  idempotencyKey: string;
+}
+
+export interface RFQCandidate {
+  provider: string;
+  priceTicks: string;
+  quoteMinor: string;
+  feeMinor: string;
+  totalMinor: string;
+}
+
+export interface InstitutionalRFQ {
+  id: string;
+  market: string;
+  side: "buy" | "sell";
+  quantityAtomic: string;
+  winningProvider: string;
+  priceTicks: string;
+  quoteMinor: string;
+  feeMinor: string;
+  candidates: RFQCandidate[];
+  status: string;
+  orderId?: string;
+  providerMode: string;
+  expiresAt: string;
+  createdAt: string;
 }

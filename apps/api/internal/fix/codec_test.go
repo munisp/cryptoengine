@@ -31,6 +31,17 @@ func TestCodecChecksumAndDecimalBoundaries(t *testing.T) {
 	}
 }
 
+func TestFIX50SP2NegotiationEnvelope(t *testing.T) {
+	encoded := EncodeVersion("FIX.5.0SP2", []Field{{Tag: "35", Value: "V"}, {Tag: "262", Value: "md-request-1"}, {Tag: "1137", Value: "9"}})
+	message, err := Parse(encoded)
+	if err != nil || message.Version != "FIX.5.0SP2" || message.Fields["262"] != "md-request-1" {
+		t.Fatalf("FIX 5.0 SP2 envelope failed: %+v err=%v", message, err)
+	}
+	if _, err := Parse(strings.Replace(encoded, "FIX.5.0SP2", "FIX.4.2", 1)); err == nil {
+		t.Fatal("unsupported FIX version was accepted")
+	}
+}
+
 func TestOrderInputMapsStopLimitExactly(t *testing.T) {
 	input, err := orderInput(map[string]string{"11": "fix-stop-0001", "55": "BTC-USD", "54": "2", "38": "0.25", "40": "4", "44": "65000.125", "99": "64000", "59": "3"})
 	if err != nil {

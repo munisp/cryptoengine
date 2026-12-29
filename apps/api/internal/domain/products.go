@@ -297,20 +297,40 @@ type CaseReviewRequest struct {
 }
 
 type WalletBroadcast struct {
-	ID                string `json:"id"`
-	WalletID          string `json:"walletId"`
-	PayloadHash       string `json:"payloadHash"`
-	TransactionHash   string `json:"transactionHash,omitempty"`
-	Status            string `json:"status"`
-	Confirmations     int    `json:"confirmations"`
-	ProviderReference string `json:"providerReference"`
-	FailureReason     string `json:"failureReason,omitempty"`
-	CreatedAt         string `json:"createdAt"`
+	ID                    string         `json:"id"`
+	WalletID              string         `json:"walletId"`
+	PayloadHash           string         `json:"payloadHash"`
+	TransactionHash       string         `json:"transactionHash,omitempty"`
+	Status                string         `json:"status"`
+	Confirmations         int            `json:"confirmations"`
+	ProviderReference     string         `json:"providerReference"`
+	FailureReason         string         `json:"failureReason,omitempty"`
+	RequiredConfirmations int            `json:"requiredConfirmations"`
+	NetworkFeeAtomic      string         `json:"networkFeeAtomic"`
+	Nonce                 string         `json:"nonce"`
+	ResourceBudget        map[string]any `json:"resourceBudget"`
+	ReplacementHash       string         `json:"replacementHash,omitempty"`
+	ProviderObservedAt    string         `json:"providerObservedAt,omitempty"`
+	Version               int            `json:"version"`
+	CreatedAt             string         `json:"createdAt"`
 }
 
 type BroadcastRequest struct {
-	WalletID      string `json:"walletId"`
-	SignedPayload string `json:"signedPayload"`
+	WalletID         string         `json:"walletId"`
+	SignedPayload    string         `json:"signedPayload"`
+	NetworkFeeAtomic uint64         `json:"networkFeeAtomic,string"`
+	Nonce            uint64         `json:"nonce,string"`
+	ResourceBudget   map[string]any `json:"resourceBudget"`
+}
+
+type WalletBroadcastEvent struct {
+	ID              int64          `json:"id"`
+	FromStatus      string         `json:"fromStatus,omitempty"`
+	ToStatus        string         `json:"toStatus"`
+	Confirmations   int            `json:"confirmations"`
+	TransactionHash string         `json:"transactionHash,omitempty"`
+	Detail          map[string]any `json:"detail"`
+	CreatedAt       string         `json:"createdAt"`
 }
 
 type ReconciliationRun struct {

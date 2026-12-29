@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { ArrowLeftRight, BriefcaseBusiness, ChartCandlestick, Clock3, CreditCard, Fingerprint, Landmark, LayoutDashboard, LayoutGrid, LogOut, ShieldCheck, WalletCards } from "lucide-react";
+import { ArrowLeftRight, BriefcaseBusiness, ChartCandlestick, Clock3, CreditCard, Fingerprint, Landmark, LayoutDashboard, LayoutGrid, LogOut, ShieldCheck, TrendingUp, WalletCards } from "lucide-react";
 import { applicationEnvironment, useAuth } from "../auth";
 
 const navigation = [
@@ -9,6 +9,7 @@ const navigation = [
   { to: "/business", label: "Business", icon: BriefcaseBusiness },
   { to: "/convert", label: "Convert", icon: ArrowLeftRight },
   { to: "/exchange", label: "Exchange", icon: ChartCandlestick },
+  { to: "/institutional", label: "Institutional", icon: TrendingUp },
   { to: "/wallets", label: "Wallets", icon: WalletCards },
   { to: "/activity", label: "Activity", icon: Clock3 },
   { to: "/security", label: "Security", icon: Fingerprint },
