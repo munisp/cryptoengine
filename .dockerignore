@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+**/dist
+**/target
+.data
+.musepool
+.pytest_cache
+**/__pycache__
+apps/mobile/dist

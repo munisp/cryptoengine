@@ -14,6 +14,9 @@
   },
   "dependencies": {
     "@anytime/contracts": "*",
+    "@anytime/wallet": "*",
+    "ethers": "^6.16.0",
+    "events": "^3.3.0",
     "expo": "~58.1.5",
     "expo-crypto": "*",
     "expo-secure-store": "*",
@@ -22,6 +25,7 @@
     "react-native": "0.88.2",
     "react-native-safe-area-context": "*",
     "react-native-screens": "*",
+    "stream-browserify": "^3.0.0",
     "@react-navigation/native": "*",
     "@react-navigation/bottom-tabs": "*"
   },

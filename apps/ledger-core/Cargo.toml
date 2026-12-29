@@ -8,3 +8,5 @@ rust-version = "1.85"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+bs58 = { version = "0.5", features = ["check"] }
+sha3 = "0.10"

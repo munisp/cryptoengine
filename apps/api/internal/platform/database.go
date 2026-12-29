@@ -108,8 +108,10 @@ func (d *Database) SeedSandbox(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	const userID = "00000000-0000-4000-8000-000000000001"
-	if _, err = tx.Exec(ctx, `INSERT INTO users(id, external_subject, full_name, email, kyc_status)
-		VALUES($1, 'sandbox-demo-user', 'Ada Okafor', 'demo@anytime.local', 'approved') ON CONFLICT(id) DO NOTHING`, userID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO users(id, external_subject, full_name, email, kyc_status, roles)
+		VALUES($1, 'sandbox-demo-user', 'Ada Okafor', 'demo@anytime.local', 'approved',
+			ARRAY['customer','ops_admin','compliance_analyst','teller','treasury','sre'])
+		ON CONFLICT(id) DO UPDATE SET roles=EXCLUDED.roles`, userID); err != nil {
 		return err
 	}
 	accounts := []struct{ id, userID, kind, normal string }{

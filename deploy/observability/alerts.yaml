@@ -1,0 +1,18 @@
+groups:
+  - name: anytime-availability
+    rules:
+      - alert: AnytimeServiceDown
+        expr: up{job=~"anytime-api|anytime-dapr|keycloak"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Required platform service is unavailable"
+          description: "{{ $labels.job }} has failed its Prometheus target check for two minutes."
+      - alert: AnytimeHighMemoryResident
+        expr: process_resident_memory_bytes{job="anytime-api"} > 1073741824
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Anytime API resident memory exceeds 1 GiB"

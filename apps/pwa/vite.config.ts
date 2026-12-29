@@ -1,9 +1,14 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+import { nodePolyfills } from "vite-plugin-node-polyfills";
 
 export default defineConfig({
   plugins: [
+    nodePolyfills({
+      include: ["buffer", "events", "process", "stream", "string_decoder", "util"],
+      globals: { Buffer: true, global: true, process: true }
+    }),
     react(),
     VitePWA({
       registerType: "autoUpdate",

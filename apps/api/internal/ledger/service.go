@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -14,17 +13,25 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/munisp/cryptoengine/apps/api/internal/domain"
+	"github.com/munisp/cryptoengine/apps/api/internal/events"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledgercore"
 	"github.com/munisp/cryptoengine/apps/api/internal/risk"
 )
 
 type Service struct {
-	pool *pgxpool.Pool
-	risk *risk.Client
+	pool      *pgxpool.Pool
+	risk      *risk.Client
+	publisher events.Publisher
 }
 
 func NewService(pool *pgxpool.Pool, riskClient *risk.Client) *Service {
-	return &Service{pool: pool, risk: riskClient}
+	return &Service{pool: pool, risk: riskClient, publisher: events.LogPublisher{}}
+}
+
+func (s *Service) SetPublisher(publisher events.Publisher) {
+	if publisher != nil {
+		s.publisher = publisher
+	}
 }
 
 func (s *Service) CreateQuote(ctx context.Context, userID, asset, network string, funding uint64) (domain.Quote, error) {
@@ -71,6 +78,9 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 		return domain.Conversion{}, domain.NewError("validation", "Idempotency key must contain 12–128 characters")
 	}
 	if existing, err := s.findConversionByKey(ctx, userID, "conversion:"+input.IdempotencyKey); err == nil {
+		if existing.QuoteID != input.QuoteID || existing.DestinationAddress != input.DestinationAddress {
+			return domain.Conversion{}, domain.NewError("idempotency_conflict", "Idempotency key was already used with different conversion instructions")
+		}
 		return existing, nil
 	}
 	if !ledgercore.ValidateAddress(inputDestinationNetwork(ctx, s.pool, userID, input.QuoteID), input.DestinationAddress) {
@@ -89,6 +99,13 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallets WHERE user_id=$1 AND address=$2)`, userID, input.DestinationAddress).Scan(&destinationExists); err != nil {
 		return domain.Conversion{}, err
 	}
+	var settlementFrozen bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM reconciliation_breaks WHERE status='open' AND severity IN ('sev-0','sev-1'))`).Scan(&settlementFrozen); err != nil {
+		return domain.Conversion{}, err
+	}
+	if settlementFrozen {
+		return domain.Conversion{}, domain.NewError("rail_frozen", "Conversions are paused by an open reconciliation break")
+	}
 	decision, err := s.risk.Score(ctx, userID, funding, recentCount, !destinationExists, channel)
 	if err != nil {
 		return domain.Conversion{}, domain.NewError("risk_unavailable", "Risk scoring is required before conversion")
@@ -104,6 +121,9 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if existing, err := findConversionByKeyTx(ctx, tx, userID, "conversion:"+input.IdempotencyKey); err == nil {
+		if existing.QuoteID != input.QuoteID || existing.DestinationAddress != input.DestinationAddress {
+			return domain.Conversion{}, domain.NewError("idempotency_conflict", "Idempotency key was already used with different conversion instructions")
+		}
 		return existing, nil
 	}
 	quote, err = s.quoteByIDTx(ctx, tx, userID, input.QuoteID, true)
@@ -139,8 +159,9 @@ func (s *Service) CreateConversion(ctx context.Context, userID string, input dom
 		return domain.Conversion{}, err
 	}
 	var balanceText string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN direction='credit' THEN amount_minor ELSE -amount_minor END),0)::text
-		FROM ledger_entries WHERE account_id=$1`, cashID).Scan(&balanceText); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN e.direction='credit' THEN e.amount_minor ELSE -e.amount_minor END),0)::text
+		FROM ledger_entries e JOIN ledger_transactions t ON t.id=e.transaction_id
+		WHERE e.account_id=$1 AND t.status IN ('posted','reversed')`, cashID).Scan(&balanceText); err != nil {
 		return domain.Conversion{}, err
 	}
 	balance, _ := strconv.ParseUint(balanceText, 10, 64)
@@ -292,7 +313,8 @@ func findConversionByKeyQuerier(ctx context.Context, q querier, userID, key stri
 func (s *Service) Accounts(ctx context.Context, userID string) ([]domain.Account, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.id, a.kind, a.currency,
 		COALESCE(sum(CASE WHEN e.direction=a.normal_balance THEN e.amount_minor ELSE -e.amount_minor END),0)::text,
-		a.normal_balance FROM accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id
+		a.normal_balance FROM accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id AND EXISTS(
+			SELECT 1 FROM ledger_transactions t WHERE t.id=e.transaction_id AND t.status IN ('posted','reversed'))
 		WHERE a.user_id=$1 GROUP BY a.id, a.kind, a.currency, a.normal_balance ORDER BY a.kind`, userID)
 	if err != nil {
 		return nil, err
@@ -356,7 +378,7 @@ func (s *Service) Activity(ctx context.Context, userID string, limit int) ([]dom
 		a.currency, t.kind, t.created_at, COALESCE(c.provider_mode,'') FROM ledger_transactions t
 		JOIN ledger_entries e ON e.transaction_id=t.id JOIN accounts a ON a.id=e.account_id
 		LEFT JOIN conversions c ON c.ledger_transaction_id=t.id
-		WHERE a.user_id=$1 ORDER BY t.created_at DESC, e.id DESC LIMIT $2`, userID, limit)
+		WHERE a.user_id=$1 AND t.status IN ('posted','reversed') ORDER BY t.created_at DESC, e.id DESC LIMIT $2`, userID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -417,19 +439,24 @@ func (s *Service) DispatchOutboxOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var id, eventType string
+	var id, eventType, aggregateID string
 	var payload []byte
-	err = tx.QueryRow(ctx, `SELECT id, event_type, payload FROM outbox_events WHERE published_at IS NULL ORDER BY occurred_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &eventType, &payload)
+	var occurred time.Time
+	err = tx.QueryRow(ctx, `SELECT id, event_type, aggregate_id, payload, occurred_at FROM outbox_events
+		WHERE published_at IS NULL ORDER BY occurred_at FOR UPDATE SKIP LOCKED LIMIT 1`).
+		Scan(&id, &eventType, &aggregateID, &payload, &occurred)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	// The sandbox publisher emits an at-least-once structured event to the
-	// operational log. Kafka can replace this sink without changing producers.
-	log.Printf("domain_event id=%s type=%s payload=%s", id, eventType, payload)
-	if _, err = tx.Exec(ctx, `UPDATE outbox_events SET published_at=now() WHERE id=$1`, id); err != nil {
+	if err := s.publisher.Publish(ctx, events.Event{ID: id, Type: eventType, AggregateID: aggregateID, Payload: payload, OccurredAt: occurred}); err != nil {
+		_ = tx.Rollback(ctx)
+		_, _ = s.pool.Exec(ctx, `UPDATE outbox_events SET attempts=attempts+1, last_error=$2 WHERE id=$1`, id, err.Error())
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE outbox_events SET published_at=now(), attempts=attempts+1, last_error=NULL WHERE id=$1`, id); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

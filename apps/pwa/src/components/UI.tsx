@@ -3,13 +3,22 @@ import { AlertCircle, CheckCircle2, ChevronDown, Inbox, LoaderCircle } from "luc
 import type { ActivityItem } from "@anytime/contracts";
 
 export function money(minor: string, currency = "USD") {
-  const value = Number(minor) / 100;
-  return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: 2 }).format(value);
+  const negative = minor.startsWith("-");
+  const digits = (negative ? minor.slice(1) : minor).padStart(3, "0");
+  const major = (digits.slice(0, -2) || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const symbol = currency === "USD" ? "$" : currency === "NGN" ? "₦" : `${currency} `;
+  return `${negative ? "−" : ""}${symbol}${major}.${digits.slice(-2)}`;
 }
 
 export function signedMoney(minor: string) {
-  const value = Number(minor) / 100;
-  return `${value >= 0 ? "+" : "−"}${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Math.abs(value))}`;
+  return `${minor.startsWith("-") ? "" : "+"}${money(minor)}`;
+}
+
+export function toMinor(value: string) {
+  const normalized = value.trim();
+  if (!/^\d+(\.\d{0,2})?$/.test(normalized)) throw new Error("Enter a valid amount with no more than two decimal places");
+  const [major = "0", fraction = ""] = normalized.split(".");
+  return (BigInt(major) * 100n + BigInt(fraction.padEnd(2, "0") || "0")).toString();
 }
 
 export function dateTime(value: string) {

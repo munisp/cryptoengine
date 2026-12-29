@@ -1,0 +1,4 @@
+deployment:
+  role: traditional
+  role_traditional:
+    config_provider: yaml

@@ -24,6 +24,8 @@ jobs:
           cache: pip
       - run: python3 -m pip install -r apps/risk-service/requirements.txt -r scripts/requirements.txt
       - run: npm ci
+      - run: python3 scripts/validate_assets.py
+      - run: docker compose config --quiet
       - run: make test
       - run: make build
       - run: make mobile-export

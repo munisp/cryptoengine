@@ -3,10 +3,21 @@ package domain
 import "time"
 
 type User struct {
-	ID        string `json:"id"`
-	FullName  string `json:"fullName"`
-	Email     string `json:"email"`
-	KYCStatus string `json:"kycStatus"`
+	ID        string   `json:"id"`
+	FullName  string   `json:"fullName"`
+	Email     string   `json:"email"`
+	KYCStatus string   `json:"kycStatus"`
+	Roles     []string `json:"roles"`
+	StepUp    bool     `json:"-"`
+}
+
+func (u User) HasRole(role string) bool {
+	for _, candidate := range u.Roles {
+		if candidate == role || candidate == "ops_admin" {
+			return true
+		}
+	}
+	return false
 }
 
 type AuthSession struct {

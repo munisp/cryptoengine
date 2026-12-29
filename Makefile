@@ -28,6 +28,7 @@ risk:
 
 pwa-build:
 	npm run build -w @anytime/contracts
+	npm run build -w @anytime/wallet
 	npm run build -w @anytime/pwa
 
 typecheck:

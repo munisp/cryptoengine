@@ -7,10 +7,10 @@ import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "./src/auth";
 import { Button, Loading, Message } from "./src/components";
 import { HomeScreen } from "./src/HomeScreen";
-import { ConvertScreen } from "./src/ConvertScreen";
-import { ActivityScreen } from "./src/ActivityScreen";
-import { WalletsScreen } from "./src/WalletsScreen";
-import { ChannelScreen } from "./src/ChannelScreen";
+import { BankingScreen } from "./src/BankingScreen";
+import { CardsScreen } from "./src/CardsScreen";
+import { BusinessScreen } from "./src/BusinessScreen";
+import { MoreScreen } from "./src/MoreScreen";
 import { colors, styles } from "./src/theme";
 
 const Tabs = createBottomTabNavigator();
@@ -27,10 +27,10 @@ function Application() {
   return <>
     <NavigationContainer><Tabs.Navigator screenOptions={{ headerShown: false, tabBarActiveTintColor: colors.royal, tabBarInactiveTintColor: colors.muted, tabBarStyle: { minHeight: 64, paddingBottom: 7, paddingTop: 5 }, tabBarLabelStyle: { fontSize: 10, fontWeight: "700" } }}>
       <Tabs.Screen name="Home" component={HomeScreen} />
-      <Tabs.Screen name="Convert" component={ConvertScreen} />
-      <Tabs.Screen name="Activity" component={ActivityScreen} />
-      <Tabs.Screen name="Wallets" component={WalletsScreen} />
-      <Tabs.Screen name="WhatsApp" component={ChannelScreen} />
+      <Tabs.Screen name="Banking" component={BankingScreen} />
+      <Tabs.Screen name="Cards" component={CardsScreen} />
+      <Tabs.Screen name="Business" component={BusinessScreen} />
+      <Tabs.Screen name="More" component={MoreScreen} />
     </Tabs.Navigator></NavigationContainer>
     <Pressable onPress={logout} style={{ position: "absolute", top: 50, right: 14, padding: 8 }}><Text style={{ color: colors.muted, fontSize: 11 }}>Sign out</Text></Pressable>
   </>;

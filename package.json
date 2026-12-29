@@ -4,9 +4,9 @@
   "private": true,
   "workspaces": ["apps/pwa", "apps/mobile", "packages/*"],
   "scripts": {
-    "dev": "npm run build -w @anytime/contracts && concurrently -n go,python,pwa -c blue,yellow,green \"make api\" \"make risk\" \"npm run dev -w @anytime/pwa\"",
+    "dev": "npm run build -w @anytime/contracts && npm run build -w @anytime/wallet && concurrently -n go,python,pwa -c blue,yellow,green \"make api\" \"make risk\" \"npm run dev -w @anytime/pwa\"",
     "build": "make build",
-    "typecheck": "npm run build -w @anytime/contracts && npm run typecheck -w @anytime/pwa && npm run typecheck -w @anytime/mobile",
+    "typecheck": "npm run build -w @anytime/contracts && npm run build -w @anytime/wallet && npm run typecheck -w @anytime/pwa && npm run typecheck -w @anytime/mobile",
     "test": "make test",
     "mobile:export": "npm run export -w @anytime/mobile"
   },

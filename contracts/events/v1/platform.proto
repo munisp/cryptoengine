@@ -1,0 +1,132 @@
+syntax = "proto3";
+
+package anytime.events.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/munisp/cryptoengine/contracts/events/v1;eventsv1";
+
+message EventEnvelope {
+  string event_id = 1;
+  string event_type = 2;
+  string aggregate_id = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  string producer = 5;
+  uint32 schema_version = 6;
+  string correlation_id = 7;
+  string causation_id = 8;
+  google.protobuf.Struct attributes = 9;
+}
+
+message Money {
+  string amount_minor = 1;
+  string currency = 2;
+}
+
+message LedgerPosted {
+  string transaction_id = 1;
+  string reference = 2;
+  string kind = 3;
+  repeated Entry entries = 4;
+  message Entry {
+    string account_id = 1;
+    string direction = 2;
+    string amount_minor = 3;
+  }
+}
+
+message ConversionCompleted {
+  string conversion_id = 1;
+  string user_id = 2;
+  string quote_id = 3;
+  Money funding = 4;
+  string asset = 5;
+  string network = 6;
+  string destination_address = 7;
+  string provider_mode = 8;
+  string settlement_reference = 9;
+  uint32 risk_score = 10;
+}
+
+message BankTransferChanged {
+  string transfer_id = 1;
+  string user_id = 2;
+  string bank_account_id = 3;
+  string rail = 4;
+  string direction = 5;
+  Money amount = 6;
+  string status = 7;
+  string provider_reference = 8;
+  string failure_code = 9;
+}
+
+message CardAuthorizationChanged {
+  string authorization_id = 1;
+  string card_id = 2;
+  string merchant_name = 3;
+  string merchant_category = 4;
+  Money amount = 5;
+  string status = 6;
+  string decline_reason = 7;
+}
+
+message InvoiceChanged {
+  string invoice_id = 1;
+  string user_id = 2;
+  string invoice_number = 3;
+  Money total = 4;
+  string status = 5;
+  string recurrence = 6;
+}
+
+message MerchantCheckoutChanged {
+  string checkout_id = 1;
+  string user_id = 2;
+  Money gross = 3;
+  Money fee = 4;
+  Money net = 5;
+  string asset = 6;
+  string network = 7;
+  string status = 8;
+}
+
+message ComplianceCaseChanged {
+  string case_id = 1;
+  string user_id = 2;
+  string kind = 3;
+  string status = 4;
+  string severity = 5;
+  string filing_reference = 6;
+  uint32 version = 7;
+}
+
+message WalletBroadcastChanged {
+  string broadcast_id = 1;
+  string wallet_id = 2;
+  string payload_hash = 3;
+  string transaction_hash = 4;
+  string status = 5;
+  uint32 confirmations = 6;
+}
+
+message ReconciliationBreakOpened {
+  string break_id = 1;
+  string run_id = 2;
+  string provider = 3;
+  Money expected = 4;
+  Money observed = 5;
+  string severity = 6;
+  string rail = 7;
+}
+
+message MojaloopTransferChanged {
+  string transfer_id = 1;
+  string user_id = 2;
+  string payee_fsp_id = 3;
+  string payee_party_id = 4;
+  Money amount = 5;
+  string state = 6;
+  string provider_reference = 7;
+  string failure_code = 8;
+}

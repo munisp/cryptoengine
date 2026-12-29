@@ -15,15 +15,28 @@ export function Message({ children }: { children: ReactNode }) {
   return <Text style={styles.message}>{children}</Text>;
 }
 
+export function Notice({ children }: { children: ReactNode }) {
+  return <Text style={styles.note}>{children}</Text>;
+}
+
 export function Loading() {
   return <View style={{ padding: 40, alignItems: "center" }}><ActivityIndicator color={colors.royal} /><Text style={[styles.muted, { marginTop: 10 }]}>Loading account data</Text></View>;
 }
 
 export function money(minor: string) {
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(minor) / 100);
+  const negative = minor.startsWith("-");
+  const digits = (negative ? minor.slice(1) : minor).padStart(3, "0");
+  const major = (digits.slice(0, -2) || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "−" : ""}$${major}.${digits.slice(-2)}`;
 }
 
 export function signedMoney(minor: string) {
-  const value = Number(minor);
-  return `${value >= 0 ? "+" : "−"}${money(String(Math.abs(value)))}`;
+  return `${minor.startsWith("-") ? "" : "+"}${money(minor)}`;
+}
+
+export function toMinor(value: string) {
+  const normalized = value.trim();
+  if (!/^\d+(\.\d{0,2})?$/.test(normalized)) throw new Error("Enter a valid amount with no more than two decimal places");
+  const [major = "0", fraction = ""] = normalized.split(".");
+  return (BigInt(major) * 100n + BigInt(fraction.padEnd(2, "0") || "0")).toString();
 }

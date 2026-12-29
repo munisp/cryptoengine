@@ -1,0 +1,260 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: anytime
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: anytime-runtime
+  namespace: anytime
+data:
+  APP_ENV: production
+  ALLOW_DEMO_AUTH: "false"
+  RISK_SERVICE_URL: http://risk-service:4100
+  CORS_ORIGINS: https://app.example.com
+  KAFKA_BROKERS: kafka.kafka.svc.cluster.local:9092
+  KAFKA_TOPIC_PREFIX: anytime.production
+  TEMPORAL_ADDRESS: temporal-frontend.temporal.svc.cluster.local:7233
+  TEMPORAL_NAMESPACE: anytime
+  OIDC_ISSUER: https://identity.example.com/realms/anytime
+  OIDC_AUDIENCE: anytime-api
+  OIDC_JWKS_URL: https://identity.example.com/realms/anytime/protocol/openid-connect/certs
+  LEDGER_BACKEND: tigerbeetle
+  TIGERBEETLE_ADDRESSES: tigerbeetle.tigerbeetle.svc.cluster.local:3000
+  TIGERBEETLE_CLUSTER_ID: "0"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: anytime-secrets
+  namespace: anytime
+type: Opaque
+stringData:
+  DATABASE_URL: postgres://REPLACE_WITH_EXTERNAL_SECRET
+  AUTH_JWT_SECRET: REPLACE_WITH_EXTERNAL_SECRET
+  BANK_API_URL: https://bank-provider.example.com
+  BANK_API_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
+  BANK_WEBHOOK_SECRET: REPLACE_WITH_EXTERNAL_SECRET
+  CARD_API_URL: https://card-provider.example.com
+  CARD_API_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
+  CARD_WEBHOOK_SECRET: REPLACE_WITH_EXTERNAL_SECRET
+  RAMP_WEBHOOK_SECRET: REPLACE_WITH_EXTERNAL_SECRET
+  KYC_SCREENING_API_URL: https://screening-provider.example.com
+  KYC_SCREENING_API_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
+  CHAIN_RELAY_URL: https://chain-relay.example.com
+  CHAIN_RELAY_TOKEN: REPLACE_WITH_EXTERNAL_SECRET
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: anytime
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "4000"
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: api
+          image: ghcr.io/munisp/anytime-api:1.1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: anytime-runtime }
+            - secretRef: { name: anytime-secrets }
+          ports:
+            - { name: http, containerPort: 4000 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "2", memory: 1Gi }
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-worker
+  namespace: anytime
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: api-worker }
+  template:
+    metadata:
+      labels: { app: api-worker }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: worker
+          image: ghcr.io/munisp/anytime-api:1.1.0
+          command: ["/usr/local/bin/anytime-worker"]
+          envFrom:
+            - configMapRef: { name: anytime-runtime }
+            - secretRef: { name: anytime-secrets }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { cpu: "2", memory: 1Gi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: anytime
+spec:
+  selector: { app: api }
+  ports:
+    - { name: http, port: 4000, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-service
+  namespace: anytime
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: risk-service }
+  template:
+    metadata:
+      labels: { app: risk-service }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: risk
+          image: ghcr.io/munisp/anytime-risk:1.1.0
+          ports:
+            - { name: http, containerPort: 4100 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10002
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: risk-service
+  namespace: anytime
+spec:
+  selector: { app: risk-service }
+  ports:
+    - { name: http, port: 4100, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pwa
+  namespace: anytime
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: pwa }
+  template:
+    metadata:
+      labels: { app: pwa }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: pwa
+          image: ghcr.io/munisp/anytime-pwa:1.1.0
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pwa
+  namespace: anytime
+spec:
+  selector: { app: pwa }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+  namespace: anytime
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: { app: api }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  namespace: anytime
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 3
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }

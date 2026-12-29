@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -12,45 +13,85 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/munisp/cryptoengine/apps/api/internal/banking"
+	"github.com/munisp/cryptoengine/apps/api/internal/branch"
+	"github.com/munisp/cryptoengine/apps/api/internal/business"
+	"github.com/munisp/cryptoengine/apps/api/internal/cards"
+	"github.com/munisp/cryptoengine/apps/api/internal/compliance"
 	"github.com/munisp/cryptoengine/apps/api/internal/domain"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledger"
+	"github.com/munisp/cryptoengine/apps/api/internal/mojaloop"
 	"github.com/munisp/cryptoengine/apps/api/internal/platform"
+	"github.com/munisp/cryptoengine/apps/api/internal/reconciliation"
+	"github.com/munisp/cryptoengine/apps/api/internal/wallet"
 	"github.com/munisp/cryptoengine/apps/api/internal/whatsapp"
+	"github.com/munisp/cryptoengine/apps/api/internal/workflows"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 type Server struct {
-	cfg      platform.Config
-	pool     *pgxpool.Pool
-	auth     *platform.AuthService
-	ledger   *ledger.Service
-	whatsapp *whatsapp.Service
+	cfg            platform.Config
+	pool           *pgxpool.Pool
+	auth           *platform.AuthService
+	ledger         *ledger.Service
+	whatsapp       *whatsapp.Service
+	banking        *banking.Service
+	cards          *cards.Service
+	business       *business.Service
+	branch         *branch.Service
+	compliance     *compliance.Service
+	wallet         *wallet.Service
+	reconciliation *reconciliation.Service
+	mojaloop       *mojaloop.Service
+	workflows      *workflows.Client
+}
+
+type PlatformServices struct {
+	Banking        *banking.Service
+	Cards          *cards.Service
+	Business       *business.Service
+	Branch         *branch.Service
+	Compliance     *compliance.Service
+	Wallet         *wallet.Service
+	Reconciliation *reconciliation.Service
+	Mojaloop       *mojaloop.Service
+	Workflows      *workflows.Client
 }
 
 func NewServer(cfg platform.Config, pool *pgxpool.Pool, auth *platform.AuthService, ledgerService *ledger.Service, whatsAppService *whatsapp.Service) *Server {
 	return &Server{cfg: cfg, pool: pool, auth: auth, ledger: ledgerService, whatsapp: whatsAppService}
 }
 
+func (s *Server) SetPlatformServices(services PlatformServices) {
+	s.banking = services.Banking
+	s.cards = services.Cards
+	s.business = services.Business
+	s.branch = services.Branch
+	s.compliance = services.Compliance
+	s.wallet = services.Wallet
+	s.reconciliation = services.Reconciliation
+	s.mojaloop = services.Mojaloop
+	s.workflows = services.Workflows
+}
+
 func (s *Server) Routes() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
-	router.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Idempotency-Key")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	})
+	router.Use(s.securityHeaders, s.cors, s.rateLimit)
 	router.Get("/health", s.health)
+	router.Get("/ready", s.ready)
+	router.Method(http.MethodGet, "/metrics", promhttp.Handler())
 	router.Post("/v1/auth/demo", s.demoAuth)
 	router.Get("/v1/whatsapp/webhook", s.verifyWhatsApp)
 	router.Post("/v1/whatsapp/webhook", s.receiveWhatsApp)
+	router.Post("/v1/providers/bank/webhook", s.bankWebhook)
+	router.Post("/v1/providers/cards/webhook", s.cardWebhook)
+	router.Post("/v1/providers/checkout/webhook", s.checkoutWebhook)
+	router.Post("/v1/providers/mojaloop/webhook", s.mojaloopCallback)
+	router.Get("/v1/public/invoices/{token}", s.publicInvoice)
 	router.Group(func(private chi.Router) {
 		private.Use(s.requireAuth)
+		private.Use(s.auditMutations)
 		private.Get("/v1/me", s.me)
 		private.Get("/v1/dashboard", s.dashboard)
 		private.Get("/v1/activity", s.activity)
@@ -58,9 +99,51 @@ func (s *Server) Routes() http.Handler {
 		private.Post("/v1/conversions", s.createConversion)
 		private.Get("/v1/wallets", s.wallets)
 		private.Post("/v1/wallets", s.createWallet)
+		private.Get("/v1/wallet-broadcasts", s.walletBroadcasts)
+		private.Post("/v1/wallet-broadcasts", s.createWalletBroadcast)
+		private.Post("/v1/wallet-broadcasts/{id}/refresh", s.refreshWalletBroadcast)
+		private.Get("/v1/bank/accounts", s.bankAccounts)
+		private.Post("/v1/bank/accounts", s.openBankAccount)
+		private.Get("/v1/bank/transfers", s.bankTransfers)
+		private.Post("/v1/bank/transfers", s.createBankTransfer)
+		private.Post("/v1/bank/transfers/{id}/sandbox-result", s.sandboxBankResult)
+		private.Get("/v1/mojaloop/transfers", s.mojaloopTransfers)
+		private.Post("/v1/mojaloop/transfers", s.createMojaloopTransfer)
+		private.Get("/v1/cards", s.customerCards)
+		private.Post("/v1/cards", s.issueCard)
+		private.Patch("/v1/cards/{id}/controls", s.updateCardControls)
+		private.Get("/v1/card-authorizations", s.cardAuthorizations)
+		private.Post("/v1/cards/{id}/authorizations", s.authorizeCard)
+		private.Get("/v1/invoices", s.invoices)
+		private.Post("/v1/invoices", s.createInvoice)
+		private.Post("/v1/invoices/{id}/sandbox-pay", s.payInvoice)
+		private.Get("/v1/expenses/report", s.expenseReport)
+		private.Post("/v1/expenses", s.createExpense)
+		private.Get("/v1/checkouts", s.checkouts)
+		private.Post("/v1/checkouts", s.createCheckout)
+		private.Post("/v1/checkouts/{id}/sandbox-settle", s.settleCheckout)
+		private.Get("/v1/branches", s.branches)
+		private.Get("/v1/notifications", s.notifications)
+		private.Post("/v1/notifications/{id}/read", s.readNotification)
+		private.Post("/v1/kyc/screening", s.startScreening)
+		private.Get("/v1/privacy/export", s.privacyExport)
 		private.Post("/v1/channels/whatsapp/link-code", s.createLinkCode)
 		private.Get("/v1/channels/whatsapp/status", s.whatsAppStatus)
 		private.Post("/v1/channels/whatsapp/simulate", s.simulateWhatsApp)
+
+		private.With(s.requireRole("compliance_analyst")).Get("/v1/ops/compliance/cases", s.complianceCases)
+		private.With(s.requireRole("compliance_analyst")).Post("/v1/ops/compliance/cases", s.createComplianceCase)
+		private.With(s.requireRole("compliance_analyst"), s.requireStepUp).Patch("/v1/ops/compliance/cases/{id}", s.reviewComplianceCase)
+		private.With(s.requireRole("teller")).Get("/v1/ops/branch/orders", s.branchOrders)
+		private.With(s.requireRole("teller"), s.requireStepUp).Post("/v1/ops/branch/orders", s.createBranchOrder)
+		private.With(s.requireRole("treasury")).Get("/v1/ops/reconciliation/runs", s.reconciliationRuns)
+		private.With(s.requireRole("treasury")).Get("/v1/ops/reconciliation/breaks", s.reconciliationBreaks)
+		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/reconciliation/runs", s.runReconciliation)
+		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/reconciliation/breaks/{id}/resolve", s.resolveReconciliationBreak)
+		private.With(s.requireRole("treasury"), s.requireStepUp).Post("/v1/ops/cards/authorizations/{id}/finalize", s.finalizeCardAuthorization)
+		private.With(s.requireRole("sre")).Get("/v1/ops/audit", s.auditRecords)
+		private.With(s.requireRole("ops_admin")).Get("/v1/ops/feature-flags", s.featureFlags)
+		private.With(s.requireRole("ops_admin"), s.requireStepUp).Patch("/v1/ops/feature-flags/{key}", s.updateFeatureFlag)
 	})
 	return router
 }
@@ -151,7 +234,13 @@ func (s *Server) createConversion(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Client-Platform") == "mobile" {
 		channel = "mobile"
 	}
-	conversion, err := s.ledger.CreateConversion(r.Context(), currentUser(r).ID, input, channel)
+	var conversion domain.Conversion
+	var err error
+	if s.workflows != nil {
+		conversion, err = s.workflows.ExecuteConversion(r.Context(), workflows.ConversionInput{UserID: currentUser(r).ID, Request: input, Channel: channel})
+	} else {
+		conversion, err = s.ledger.CreateConversion(r.Context(), currentUser(r).ID, input, channel)
+	}
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -308,6 +397,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		writeError(w, status, domainError.Code, domainError.Message)
 		return
 	}
+	log.Printf("request failed: %v", err)
 	writeError(w, http.StatusInternalServerError, "internal_error", "Request could not be completed")
 }
 

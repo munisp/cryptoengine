@@ -1,41 +1,48 @@
 # Anytime OSS
 
-A polyglot, sandbox-first vertical slice of the Anytime financial platform. The repository contains a working customer journey across a PWA, native mobile app, WhatsApp channel, Go backend, Rust financial core, Python risk service, and PostgreSQL.
+A polyglot, sandbox-first open-finance platform with working customer and operations flows across an installable PWA, Expo native application, WhatsApp channel, Go API, Rust financial core, Python risk service, and PostgreSQL.
 
-## Implemented flow
+## Implemented platform
 
-1. Create a sandbox session with the seeded, KYC-approved demo identity.
-2. Read the customer cash balance and immutable activity history.
-3. Request a USDC/USDT quote with exact integer fee calculations in Rust.
-4. Validate the destination address in Rust and score the conversion in Python.
-5. Post customer cash, FBO settlement, vendor payable, network payable, and platform revenue entries atomically in PostgreSQL.
-6. Replay the same conversion request without duplicating its financial effect.
-7. Link a WhatsApp number with a single-use code, then use `BALANCE`, `HISTORY`, `QUOTE`, and `STATUS` through the same Go handler as the signed Cloud API webhook.
+- **Ledger**: integer minor units, exact Rust quote arithmetic, balanced entries, pending/posted/reversed transactions, immutable history, idempotency, reversals, and reconciliation exceptions.
+- **Banking**: sponsor accounts, ACH/wire/RTP reservations, pending availability, early availability, settlement, returns, and compensation.
+- **Mojaloop**: quote/transfer connector, persisted transfer state machine, signed callbacks, duplicate-event suppression, atomic commit/abort, and PWA/native status tracking.
+- **Cards**: virtual/physical issuing, channel controls, limits, holds, clearing, reversal, expiration, and last-four-only storage.
+- **Business**: exact invoices, recurring generation, public invoice documents, stablecoin checkout, separate principal/fee settlement, expenses, and category reports.
+- **Operations**: RBAC, OIDC RS256/JWKS rotation, step-up enforcement, compliance queues, filing evidence, branch OTC and CTR creation, reconciliation breaks, audit records, and feature flags.
+- **Self-custody**: BIP-39 vaults, EVM/Solana/TRON derivation and local signing, public watch-only addresses, and signed-payload-only relay. PWA secrets remain in memory; native secrets use device-authenticated secure storage.
+- **Channels**: WhatsApp linking and sandbox simulation, signed Cloud API webhooks, deterministic risk scoring, geo-velocity/device/KYC/sanctions signals, and batch risk analytics.
+- **Platform**: Kafka/Dapr outbox publication, Temporal workflows, optional TigerBeetle projection, Prometheus metrics, OpenAPI 3.1, and versioned protobuf events.
 
-The PWA and Expo app both expose overview, conversion, activity, watch-only wallet registration, and WhatsApp simulation. WhatsApp cannot execute conversions.
+All provider simulations are labeled. No real credentials are included.
 
 ## Repository layout
 
-- `apps/api` — Go HTTP API, embedded/external PostgreSQL, JWT sandbox auth, ledger persistence, outbox dispatcher, WhatsApp Cloud API integration, and integration tests
-- `apps/ledger-core` — Rust static library for quote arithmetic, balanced-entry checks, and address validation
-- `apps/risk-service` — Python FastAPI deterministic risk scoring and tests
-- `apps/pwa` — React/TypeScript installable PWA with auto-updating service worker
-- `apps/mobile` — Expo/React Native Android and iOS application
-- `packages/contracts` — shared TypeScript/Zod contracts
+- `apps/api` — Go HTTP API, PostgreSQL orchestration, OIDC/RBAC, financial products, providers, workflows, outbox, metrics, and integration tests
+- `apps/ledger-core` — Rust static library for exact arithmetic, balanced-entry validation, EIP-55, Solana, and TRON Base58Check validation
+- `apps/risk-service` — Python FastAPI deterministic scoring and analytics
+- `apps/mojaloop-simulator` — explicitly labeled local quote/transfer switch simulator
+- `apps/pwa` — React/TypeScript installable customer and operations workspace
+- `apps/mobile` — Expo/React Native application with secure on-device vault
+- `packages/contracts` — shared TypeScript/Zod API contracts
+- `packages/wallet` — shared local wallet derivation and signing boundary
+- `contracts` — OpenAPI 3.1 and protobuf event schemas
+- `deploy` — container stack, gateway, identity, Dapr, Kubernetes, security, and observability assets
+- `docs/runbooks` — release and financial incident procedures
 
 ## Prerequisites
 
-- Go 1.25 or newer
+- Go 1.26 or newer
 - Rust stable with Cargo and a C linker
 - Python 3.12+
 - Node.js 22.13+ and npm
 
-## Run the sandbox
+## Run the lightweight sandbox
 
 ```bash
 cp .env.example .env
 python3 -m pip install -r apps/risk-service/requirements.txt -r scripts/requirements.txt
-npm install
+npm ci
 npm run dev
 ```
 
@@ -43,13 +50,15 @@ npm run dev
 - Go API: `http://localhost:4000/health`
 - Python risk service: `http://localhost:4100/health`
 
-Without `DATABASE_URL`, the Go API starts a real embedded PostgreSQL 17 database under `DATA_DIR`. To use Docker PostgreSQL instead:
+Without `DATABASE_URL`, the API starts a real embedded PostgreSQL 17 database under `DATA_DIR`.
+
+## Run the full local topology
 
 ```bash
-docker compose up -d postgres
-export DATABASE_URL='postgres://anytime:anytime@127.0.0.1:5432/anytime?sslmode=disable'
-make api
+docker compose up --build
 ```
+
+This adds APISIX, Keycloak, Temporal, Kafka, Dapr, TigerBeetle, the Mojaloop simulator, Prometheus, and Grafana. See `deploy/README.md` for URLs, configuration, and limitations.
 
 ## Verify
 
@@ -59,12 +68,12 @@ make build
 make mobile-export
 ```
 
-The test suite includes Rust unit tests, Python risk tests, Go/Rust bridge tests, and full HTTP/PostgreSQL integration tests for conversion idempotency, balances, reconciliation, WhatsApp signatures, and duplicate webhook suppression.
+The suites cover Rust invariants and address checksums, Python risk analytics, Go/Rust bridge behavior, OIDC key rotation and RBAC, conversion idempotency, ACH availability and compensation, card holds, invoice arithmetic, merchant settlement, OTC/CTR, SAR evidence, wallet relay, reconciliation freezes, and Mojaloop commit/abort/replay behavior.
 
 ## WhatsApp Cloud API
 
-Set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, and `WHATSAPP_GRAPH_VERSION`. Register `GET/POST /v1/whatsapp/webhook` with Meta. Live mode requires the access token and phone-number ID; unsigned webhooks are accepted only in sandbox mode when no app secret is configured. Sandbox simulation persists replies as `recorded` and never claims Meta delivery.
+Set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, and `WHATSAPP_GRAPH_VERSION`. Register `GET/POST /v1/whatsapp/webhook` with Meta. Live delivery requires the access token and phone-number ID. Sandbox simulation records replies and never claims Meta delivery.
 
 ## Production boundary
 
-This is a functioning sandbox vertical slice, not authorization for real-money launch. The following remain release-gated: TigerBeetle as the production ledger, Keycloak/passkeys, Temporal and Kafka deployment, real sponsor-bank/card/ramp adapters, on-chain key generation/signing and broadcast, compliance filing integrations, independent wallet/security review, and regulatory/partner approvals. Seed phrases and private keys are intentionally not implemented in this slice. Simulated settlement references are labeled throughout the API and user interfaces.
+This repository is not authorization for real-money launch. Live provider approval, regulatory approval, DFSP/switch certification, independent wallet/security review, high-availability stateful deployment, disaster-recovery evidence, and production migration rehearsal remain mandatory release gates. See `docs/runbooks/release.md` before enabling real funds. Seed phrases and private keys must never be sent to the backend.

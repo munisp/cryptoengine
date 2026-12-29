@@ -1,0 +1,43 @@
+{
+  "realm": "anytime",
+  "enabled": true,
+  "displayName": "Anytime Sandbox",
+  "sslRequired": "external",
+  "roles": {
+    "realm": [
+      { "name": "customer" },
+      { "name": "ops_admin" },
+      { "name": "compliance_analyst" },
+      { "name": "teller" },
+      { "name": "treasury" },
+      { "name": "sre" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "anytime-pwa",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:3000/*", "http://127.0.0.1:3000/*"],
+      "webOrigins": ["http://localhost:3000", "http://127.0.0.1:3000"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3000/*"
+      }
+    },
+    {
+      "clientId": "anytime-mobile",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["anytime://callback"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    },
+    {
+      "clientId": "anytime-api",
+      "bearerOnly": true,
+      "standardFlowEnabled": false
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+use sha3::{Digest, Keccak256};
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
@@ -10,34 +11,88 @@ pub struct AnytimeQuote {
     pub payout_minor: u64,
 }
 
-fn is_base58(value: &str) -> bool {
-    value.bytes().all(|b| b.is_ascii_alphanumeric() && !matches!(b, b'0' | b'O' | b'I' | b'l'))
+fn is_evm_network(network: &str) -> bool {
+    matches!(
+        network,
+        "ethereum" | "polygon" | "bsc" | "base" | "arbitrum" | "optimism" | "avalanche"
+    )
+}
+
+/// Validates EIP-55 when an EVM address uses mixed case. All-lowercase and
+/// all-uppercase forms remain valid as permitted by the ecosystem.
+fn valid_evm_address(address: &str) -> bool {
+    let Some(hex) = address.strip_prefix("0x") else {
+        return false;
+    };
+    if hex.len() != 40 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return false;
+    }
+    let lowercase = hex.to_ascii_lowercase();
+    if hex == lowercase || hex == hex.to_ascii_uppercase() {
+        return true;
+    }
+    let hash = Keccak256::digest(lowercase.as_bytes());
+    let expected: String = lowercase
+        .char_indices()
+        .map(|(index, character)| {
+            let nibble = if index % 2 == 0 {
+                hash[index / 2] >> 4
+            } else {
+                hash[index / 2] & 0x0f
+            };
+            if character.is_ascii_alphabetic() && nibble >= 8 {
+                character.to_ascii_uppercase()
+            } else {
+                character
+            }
+        })
+        .collect();
+    expected == hex
+}
+
+fn valid_solana_address(address: &str) -> bool {
+    bs58::decode(address)
+        .into_vec()
+        .is_ok_and(|decoded| decoded.len() == 32)
+}
+
+fn valid_tron_address(address: &str) -> bool {
+    bs58::decode(address)
+        .with_check(None)
+        .into_vec()
+        .is_ok_and(|decoded| decoded.len() == 21 && decoded[0] == 0x41)
+}
+
+fn valid_address(network: &str, address: &str) -> bool {
+    if is_evm_network(network) {
+        valid_evm_address(address)
+    } else {
+        match network {
+            "solana" => valid_solana_address(address),
+            "tron" => valid_tron_address(address),
+            _ => false,
+        }
+    }
 }
 
 /// Validates a network/address pair without ever handling key material.
-/// This is syntactic validation only; chain-specific checksums belong in the
-/// wallet certification layer before real payouts are enabled.
+/// EVM aliases share EIP-55 rules, Solana must decode to exactly 32 bytes,
+/// and TRON must have a valid Base58Check checksum and 0x41 network prefix.
 #[unsafe(no_mangle)]
 pub extern "C" fn anytime_validate_address(network: *const c_char, address: *const c_char) -> bool {
     if network.is_null() || address.is_null() {
         return false;
     }
     let (network, address) = unsafe {
-        let Ok(network) = CStr::from_ptr(network).to_str() else { return false };
-        let Ok(address) = CStr::from_ptr(address).to_str() else { return false };
+        let Ok(network) = CStr::from_ptr(network).to_str() else {
+            return false;
+        };
+        let Ok(address) = CStr::from_ptr(address).to_str() else {
+            return false;
+        };
         (network, address)
     };
-    match network {
-        "ethereum" => {
-            let bytes = address.as_bytes();
-            bytes.len() == 42
-                && bytes.starts_with(b"0x")
-                && bytes[2..].iter().all(u8::is_ascii_hexdigit)
-        }
-        "solana" => (32..=44).contains(&address.len()) && is_base58(address),
-        "tron" => address.len() == 34 && address.starts_with('T') && is_base58(address),
-        _ => false,
-    }
+    valid_address(network, address)
 }
 
 /// Applies the sandbox partner fee schedule in integer minor units.
@@ -89,8 +144,8 @@ pub extern "C" fn anytime_validate_balanced(
     if debits.contains(&0) || credits.contains(&0) {
         return false;
     }
-    let debit_sum = debits.iter().map(|v| *v as u128).sum::<u128>();
-    let credit_sum = credits.iter().map(|v| *v as u128).sum::<u128>();
+    let debit_sum = debits.iter().map(|value| *value as u128).sum::<u128>();
+    let credit_sum = credits.iter().map(|value| *value as u128).sum::<u128>();
     debit_sum > 0 && debit_sum == credit_sum
 }
 
@@ -119,18 +174,76 @@ mod tests {
     fn balanced_entries_are_enforced() {
         let debits = [100, 50];
         let credits = [125, 25];
-        assert!(anytime_validate_balanced(debits.as_ptr(), 2, credits.as_ptr(), 2));
-        assert!(!anytime_validate_balanced(debits.as_ptr(), 2, credits.as_ptr(), 1));
+        assert!(anytime_validate_balanced(
+            debits.as_ptr(),
+            2,
+            credits.as_ptr(),
+            2
+        ));
+        assert!(!anytime_validate_balanced(
+            debits.as_ptr(),
+            2,
+            credits.as_ptr(),
+            1
+        ));
     }
 
     #[test]
-    fn address_shapes_are_network_specific() {
+    fn evm_addresses_enforce_checksums_and_network_aliases() {
+        assert!(valid_address(
+            "ethereum",
+            "0x52908400098527886E0F7030069857D2E4169EE7"
+        ));
+        assert!(valid_address(
+            "base",
+            "0x52908400098527886e0f7030069857d2e4169ee7"
+        ));
+        assert!(!valid_address(
+            "ethereum",
+            "0x52908400098527886E0F7030069857D2E4169Ee7"
+        ));
+        assert!(!valid_address(
+            "bitcoin",
+            "0x52908400098527886E0F7030069857D2E4169EE7"
+        ));
+    }
+
+    #[test]
+    fn solana_addresses_must_decode_to_a_public_key() {
+        assert!(valid_address("solana", "11111111111111111111111111111111"));
+        assert!(!valid_address("solana", "1111"));
+        assert!(!valid_address(
+            "solana",
+            "0x1111111111111111111111111111111111111111"
+        ));
+    }
+
+    #[test]
+    fn tron_addresses_require_a_valid_checksum_and_prefix() {
+        let mut payload = vec![0x41];
+        payload.extend_from_slice(&[7u8; 20]);
+        let address = bs58::encode(&payload).with_check().into_string();
+        assert!(valid_address("tron", &address));
+        let mut corrupted = address.into_bytes();
+        let last = corrupted.len() - 1;
+        corrupted[last] = if corrupted[last] == b'1' { b'2' } else { b'1' };
+        assert!(!valid_address(
+            "tron",
+            std::str::from_utf8(&corrupted).unwrap()
+        ));
+    }
+
+    #[test]
+    fn ffi_rejects_null_and_invalid_utf8_boundaries() {
         let ethereum = std::ffi::CString::new("ethereum").unwrap();
-        let eth_address = std::ffi::CString::new("0x1111111111111111111111111111111111111111").unwrap();
-        assert!(anytime_validate_address(ethereum.as_ptr(), eth_address.as_ptr()));
-        let solana = std::ffi::CString::new("solana").unwrap();
-        let sol_address = std::ffi::CString::new("11111111111111111111111111111111").unwrap();
-        assert!(anytime_validate_address(solana.as_ptr(), sol_address.as_ptr()));
-        assert!(!anytime_validate_address(solana.as_ptr(), eth_address.as_ptr()));
+        let address = std::ffi::CString::new("0x1111111111111111111111111111111111111111").unwrap();
+        assert!(anytime_validate_address(
+            ethereum.as_ptr(),
+            address.as_ptr()
+        ));
+        assert!(!anytime_validate_address(
+            std::ptr::null(),
+            address.as_ptr()
+        ));
     }
 }

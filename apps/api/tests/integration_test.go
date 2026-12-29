@@ -14,10 +14,19 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/munisp/cryptoengine/apps/api/internal/adapters"
+	"github.com/munisp/cryptoengine/apps/api/internal/banking"
+	"github.com/munisp/cryptoengine/apps/api/internal/branch"
+	"github.com/munisp/cryptoengine/apps/api/internal/business"
+	"github.com/munisp/cryptoengine/apps/api/internal/cards"
+	"github.com/munisp/cryptoengine/apps/api/internal/compliance"
 	"github.com/munisp/cryptoengine/apps/api/internal/httpapi"
 	"github.com/munisp/cryptoengine/apps/api/internal/ledger"
+	"github.com/munisp/cryptoengine/apps/api/internal/mojaloop"
 	"github.com/munisp/cryptoengine/apps/api/internal/platform"
+	"github.com/munisp/cryptoengine/apps/api/internal/reconciliation"
 	"github.com/munisp/cryptoengine/apps/api/internal/risk"
+	"github.com/munisp/cryptoengine/apps/api/internal/wallet"
 	"github.com/munisp/cryptoengine/apps/api/internal/whatsapp"
 )
 
@@ -38,6 +47,7 @@ func newTestSystem(t *testing.T) *testSystem {
 		DatabaseURL: os.Getenv("TEST_DATABASE_URL"), DataDir: t.TempDir(), Environment: "sandbox",
 		AllowDemoAuth: true, JWTSecret: "integration-secret", RiskServiceURL: riskServer.URL,
 		WhatsAppVerifyToken: "verify-me", WhatsAppAppSecret: "app-secret", WhatsAppGraphVersion: "v24.0",
+		MojaloopCallbackSecret: "mojaloop-test-secret",
 	}
 	db, err := platform.OpenDatabase(context.Background(), cfg)
 	if err != nil {
@@ -51,7 +61,18 @@ func newTestSystem(t *testing.T) *testSystem {
 	ledgerService := ledger.NewService(db.Pool, riskClient)
 	auth := platform.NewAuthService(db.Pool, cfg.JWTSecret)
 	whatsApp := whatsapp.NewService(db.Pool, ledgerService, cfg)
-	api := httptest.NewServer(httpapi.NewServer(cfg, db.Pool, auth, ledgerService, whatsApp).Routes())
+	handler := httpapi.NewServer(cfg, db.Pool, auth, ledgerService, whatsApp)
+	handler.SetPlatformServices(httpapi.PlatformServices{
+		Banking:        banking.NewService(db.Pool, adapters.NewBank("simulator", "", "")),
+		Cards:          cards.NewService(db.Pool, adapters.NewCards("simulator", "", "")),
+		Business:       business.NewService(db.Pool, "simulator"),
+		Branch:         branch.NewService(db.Pool, adapters.NewBTCPay("", "", "")),
+		Compliance:     compliance.NewService(db.Pool, adapters.NewScreening("", "")),
+		Wallet:         wallet.NewService(db.Pool, adapters.NewChain("", ""), true),
+		Reconciliation: reconciliation.NewService(db.Pool, true),
+		Mojaloop:       mojaloop.NewService(db.Pool, adapters.NewMojaloop("", "", true), cfg.MojaloopCallbackSecret),
+	})
+	api := httptest.NewServer(handler.Routes())
 	t.Cleanup(api.Close)
 	system := &testSystem{db: db, server: api}
 	_, session := system.request(t, http.MethodPost, "/v1/auth/demo", nil, "", nil)

@@ -1,0 +1,23 @@
+routes:
+  - id: anytime-api-v1
+    uris:
+      - /v1/*
+      - /health
+      - /ready
+    upstream:
+      type: roundrobin
+      nodes:
+        "api:4000": 1
+    plugins:
+      cors:
+        allow_origins: "http://localhost:3000,http://127.0.0.1:3000"
+        allow_methods: "GET,POST,PATCH,OPTIONS"
+        allow_headers: "Authorization,Content-Type,X-Idempotency-Key,X-Client-Platform,X-Step-Up-Verified,X-Mojaloop-Signature"
+        expose_headers: "X-Request-Id"
+        max_age: 600
+      response-rewrite:
+        headers:
+          set:
+            X-Content-Type-Options: nosniff
+            Referrer-Policy: no-referrer
+#END

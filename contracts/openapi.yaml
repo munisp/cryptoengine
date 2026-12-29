@@ -1,0 +1,680 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: Anytime OSS Platform API
+  version: 1.1.0
+  description: >-
+    Sandbox-first financial platform contract. Monetary values are decimal strings
+    in integer minor units. Simulator references never represent real settlement.
+servers:
+  - url: http://localhost:4000
+    description: Local sandbox
+  - url: https://api.example.com
+    description: Replace with the approved environment URL
+tags:
+  - name: System
+  - name: Customer
+  - name: Banking
+  - name: Cards
+  - name: Business
+  - name: Wallets
+  - name: Operations
+  - name: Providers
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [System]
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "503": { $ref: "#/components/responses/Error" }
+  /ready:
+    get:
+      tags: [System]
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/auth/demo:
+    post:
+      tags: [System]
+      summary: Create a sandbox-only demo session
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/me:
+    get:
+      tags: [Customer]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/dashboard:
+    get:
+      tags: [Customer]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/activity:
+    get:
+      tags: [Customer]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/quotes:
+    post:
+      tags: [Customer]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QuoteInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/conversions:
+    post:
+      tags: [Customer]
+      parameters:
+        - name: X-Client-Platform
+          in: header
+          schema: { type: string, enum: [pwa, mobile] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConversionInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/wallets:
+    get:
+      tags: [Wallets]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Wallets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WalletInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/wallet-broadcasts:
+    get:
+      tags: [Wallets]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Wallets]
+      description: Accepts only a locally signed payload; never accepts seed phrases or private keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BroadcastInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/wallet-broadcasts/{id}/refresh:
+    post:
+      tags: [Wallets]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/bank/accounts:
+    get:
+      tags: [Banking]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Banking]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/bank/transfers:
+    get:
+      tags: [Banking]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Banking]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankTransferInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/bank/transfers/{id}/sandbox-result:
+    post:
+      tags: [Banking]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: { type: string, enum: [settled, returned, failed] }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/mojaloop/transfers:
+    get:
+      tags: [Banking]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Banking]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MojaloopTransferInput" }
+  /v1/cards:
+    get:
+      tags: [Cards]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Cards]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CardInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/cards/{id}/controls:
+    patch:
+      tags: [Cards]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CardControls" }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/cards/{id}/authorizations:
+    post:
+      tags: [Cards]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CardAuthorizationInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/card-authorizations:
+    get:
+      tags: [Cards]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/invoices:
+    get:
+      tags: [Business]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Business]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvoiceInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/invoices/{id}/sandbox-pay:
+    post:
+      tags: [Business]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/public/invoices/{token}:
+    get:
+      tags: [Business]
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string, minLength: 20 }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/expenses:
+    post:
+      tags: [Business]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExpenseInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/expenses/report:
+    get:
+      tags: [Business]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/checkouts:
+    get:
+      tags: [Business]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Business]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckoutInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/checkouts/{id}/sandbox-settle:
+    post:
+      tags: [Business]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/branches:
+    get:
+      tags: [Customer]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/notifications:
+    get:
+      tags: [Customer]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/notifications/{id}/read:
+    post:
+      tags: [Customer]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/kyc/screening:
+    post:
+      tags: [Customer]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+  /v1/privacy/export:
+    get:
+      tags: [Customer]
+      responses:
+        "200":
+          description: Portable JSON export without sessions or wallet secrets
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /v1/channels/whatsapp/link-code:
+    post:
+      tags: [Customer]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+  /v1/channels/whatsapp/status:
+    get:
+      tags: [Customer]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/channels/whatsapp/simulate:
+    post:
+      tags: [Customer]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phoneNumber, message]
+              properties:
+                phoneNumber: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                message: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/ops/compliance/cases:
+    get:
+      tags: [Operations]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Operations]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/compliance/cases/{id}:
+    patch:
+      tags: [Operations]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/ops/branch/orders:
+    get:
+      tags: [Operations]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Operations]
+      parameters: [{ $ref: "#/components/parameters/StepUp" }]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/reconciliation/runs:
+    get:
+      tags: [Operations]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+    post:
+      tags: [Operations]
+      parameters: [{ $ref: "#/components/parameters/StepUp" }]
+      responses:
+        "201": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/reconciliation/breaks:
+    get:
+      tags: [Operations]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+  /v1/ops/reconciliation/breaks/{id}/resolve:
+    post:
+      tags: [Operations]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: { reason: { type: string, minLength: 3, maxLength: 2000 } }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/ops/cards/authorizations/{id}/finalize:
+    post:
+      tags: [Operations]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/audit:
+    get:
+      tags: [Operations]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/feature-flags:
+    get:
+      tags: [Operations]
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/ops/feature-flags/{key}:
+    patch:
+      tags: [Operations]
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/providers/mojaloop/webhook:
+    post:
+      tags: [Providers]
+      security: []
+      parameters:
+        - name: X-Mojaloop-Signature
+          in: header
+          required: true
+          schema: { type: string, pattern: '^sha256=[a-f0-9]{64}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MojaloopCallback" }
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/whatsapp/webhook:
+    get:
+      tags: [Providers]
+      security: []
+      responses:
+        "200": { description: Meta webhook challenge accepted }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Providers]
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/providers/bank/webhook:
+    post:
+      tags: [Providers]
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/providers/cards/webhook:
+    post:
+      tags: [Providers]
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/providers/checkout/webhook:
+    post:
+      tags: [Providers]
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Resource" }
+        "401": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    StepUp:
+      name: X-Step-Up-Verified
+      in: header
+      description: Sandbox-only explicit step-up marker; production uses OIDC ACR.
+      schema: { type: string, enum: ["true"] }
+  responses:
+    Resource:
+      description: Successful API resource or collection
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    Error:
+      description: Machine-readable failure
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    MinorUnits:
+      type: string
+      pattern: '^[0-9]+$'
+      examples: ["10000"]
+    QuoteInput:
+      type: object
+      required: [asset, network, fundingAmountMinor]
+      properties:
+        asset: { type: string, enum: [USDC, USDT] }
+        network: { type: string, enum: [ethereum, solana, tron] }
+        fundingAmountMinor: { $ref: "#/components/schemas/MinorUnits" }
+    ConversionInput:
+      type: object
+      required: [quoteId, destinationAddress, idempotencyKey]
+      properties:
+        quoteId: { type: string, format: uuid }
+        destinationAddress: { type: string, minLength: 8, maxLength: 128 }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    WalletInput:
+      type: object
+      required: [label, asset, network, address]
+      properties:
+        label: { type: string, minLength: 2, maxLength: 40 }
+        asset: { type: string, enum: [USDC, USDT] }
+        network: { type: string, enum: [ethereum, solana, tron] }
+        address: { type: string, minLength: 8, maxLength: 128 }
+    BroadcastInput:
+      type: object
+      required: [walletId, signedPayload]
+      properties:
+        walletId: { type: string, format: uuid }
+        signedPayload: { type: string, minLength: 16, maxLength: 1000000 }
+    BankTransferInput:
+      type: object
+      required: [bankAccountId, rail, direction, counterpartyName, counterpartyAccountRef, amountMinor, idempotencyKey]
+      properties:
+        bankAccountId: { type: string, format: uuid }
+        rail: { type: string, enum: [ach, wire, rtp] }
+        direction: { type: string, enum: [push, pull] }
+        counterpartyName: { type: string, minLength: 2, maxLength: 100 }
+        counterpartyAccountRef: { type: string, minLength: 1, maxLength: 128 }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+        earlyAvailable: { type: boolean, default: false }
+    MojaloopTransferInput:
+      type: object
+      required: [payeeFspId, payeePartyId, amountMinor, currency, idempotencyKey]
+      properties:
+        payeeFspId: { type: string, minLength: 2, maxLength: 64 }
+        payeePartyId: { type: string, minLength: 2, maxLength: 128 }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        currency: { type: string, const: USD }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    MojaloopCallback:
+      type: object
+      required: [eventId, transferId, transferState]
+      properties:
+        eventId: { type: string, minLength: 1 }
+        transferId: { type: string, format: uuid }
+        transferState: { type: string, enum: [COMMITTED, ABORTED] }
+        errorCode: { type: string }
+    CardInput:
+      type: object
+      required: [kind, network, spendLimitMinor, dailyLimitMinor, idempotencyKey]
+      properties:
+        kind: { type: string, enum: [virtual, physical] }
+        network: { type: string, enum: [mastercard, visa] }
+        spendLimitMinor: { $ref: "#/components/schemas/MinorUnits" }
+        dailyLimitMinor: { $ref: "#/components/schemas/MinorUnits" }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    CardControls:
+      type: object
+      required: [status, spendLimitMinor, dailyLimitMinor, atmEnabled, onlineEnabled, internationalEnabled]
+      properties:
+        status: { type: string, enum: [active, frozen, cancelled] }
+        spendLimitMinor: { $ref: "#/components/schemas/MinorUnits" }
+        dailyLimitMinor: { $ref: "#/components/schemas/MinorUnits" }
+        atmEnabled: { type: boolean }
+        onlineEnabled: { type: boolean }
+        internationalEnabled: { type: boolean }
+    CardAuthorizationInput:
+      type: object
+      required: [merchantName, merchantCategory, amountMinor, idempotencyKey]
+      properties:
+        merchantName: { type: string, minLength: 1, maxLength: 120 }
+        merchantCategory: { type: string, pattern: '^[0-9]{4}$' }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        atm: { type: boolean, default: false }
+        online: { type: boolean, default: false }
+        international: { type: boolean, default: false }
+        idempotencyKey: { type: string, minLength: 12, maxLength: 128 }
+    InvoiceInput:
+      type: object
+      required: [customerName, customerEmail, items, taxMinor, recurrence, dueAt, publish]
+      properties:
+        customerName: { type: string, minLength: 2, maxLength: 120 }
+        customerEmail: { type: string, format: email }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [description, quantity, unitAmountMinor]
+            properties:
+              description: { type: string, minLength: 2, maxLength: 200 }
+              quantity: { type: integer, minimum: 1, maximum: 10000 }
+              unitAmountMinor: { $ref: "#/components/schemas/MinorUnits" }
+              amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        taxMinor: { $ref: "#/components/schemas/MinorUnits" }
+        recurrence: { type: string, enum: [none, weekly, monthly, yearly] }
+        dueAt: { type: string, format: date-time }
+        publish: { type: boolean }
+    ExpenseInput:
+      type: object
+      required: [merchantName, category, amountMinor, taxMinor, notes, incurredAt]
+      properties:
+        merchantName: { type: string, minLength: 2, maxLength: 120 }
+        category: { type: string, minLength: 2, maxLength: 80 }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        taxMinor: { $ref: "#/components/schemas/MinorUnits" }
+        notes: { type: string, maxLength: 1000 }
+        incurredAt: { type: string, format: date-time }
+    CheckoutInput:
+      type: object
+      required: [asset, network, amountMinor, depositAddress]
+      properties:
+        asset: { type: string, enum: [USDC, USDT] }
+        network: { type: string, enum: [ethereum, solana, tron] }
+        amountMinor: { $ref: "#/components/schemas/MinorUnits" }
+        depositAddress: { type: string, minLength: 8, maxLength: 128 }
