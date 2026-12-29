@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Anytime OSS",
+    "slug": "anytime-oss",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "anytime",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#fafafb",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#033399"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.anytime.oss"
+    },
+    "android": {
+      "package": "org.anytime.oss",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#033399"
+      }
+    },
+    "plugins": ["expo-secure-store"],
+    "extra": {
+      "apiUrl": "http://127.0.0.1:4000"
+    }
+  }
+}

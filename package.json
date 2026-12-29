@@ -1,0 +1,19 @@
+{
+  "name": "anytime-oss",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["apps/pwa", "apps/mobile", "packages/*"],
+  "scripts": {
+    "dev": "npm run build -w @anytime/contracts && concurrently -n go,python,pwa -c blue,yellow,green \"make api\" \"make risk\" \"npm run dev -w @anytime/pwa\"",
+    "build": "make build",
+    "typecheck": "npm run build -w @anytime/contracts && npm run typecheck -w @anytime/pwa && npm run typecheck -w @anytime/mobile",
+    "test": "make test",
+    "mobile:export": "npm run export -w @anytime/mobile"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
